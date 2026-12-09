@@ -1,0 +1,60 @@
+# Testing strategy
+
+pint does not replace twoliter until its output matches twoliter's. Three kinds of test enforce
+this.
+
+## 1. Golden model tests
+
+- For each reference project in `tests/projects/*`, check in
+  `pint/tests/golden/<project>.model.json`: the serialized `ProjectModel` from the legacy loader.
+- Run with `cargo test -p pint`. Regenerate with `PINT_BLESS=1`.
+- These catch loader regressions without building anything.
+
+## 2. Round-trip tests
+
+For each reference project:
+
+```
+legacy load -> M1 -> pint migrate (into a tempdir) -> v3 load -> M2
+assert_eq!(M1.normalized(), M2.normalized())
+```
+
+`normalized()` clears `origin`, sorts collections, and resolves relative paths. This proves the
+v3 schema can express everything a legacy project can.
+
+## 3. Differential build tests
+
+Build the same checkout with `twoliter` and `pint --legacy-layout` and compare the outputs:
+
+| Artifact | Comparison |
+|---|---|
+| RPMs | `rpm -qp --qf` headers (name, version, release minus timestamp, requires, provides), `rpm2cpio` file list with modes and sha256 per file |
+| Kit images | OCI manifest layer digests; repodata `primary.xml` package set |
+| Variant images | `reprosys compare` (filesystem contents, verity roots, PE/UKI sections, GPT layout) |
+| EIF | `eif-builder describe` output and PCRs |
+| PCR predictions | `pcrsys` output on both images |
+| Migrations / kmodkit | tarball file lists and digests |
+
+Known nondeterminism (timestamps, build ids) is normalized by the comparison tool. Anything else
+counts as a failure.
+
+### Tiers
+
+- **Per PR (CI):** golden and round-trip tests, plus differential builds of `tests/projects/local-kit`
+  and `external-kit` for x86_64.
+- **Nightly:** differential builds of `bottlerocket-kernel-kit`, `bottlerocket-core-kit`, and a
+  representative set of `bottlerocket` variants (one aws-k8s, one metal, one vmware, one EIF,
+  one UKI) on x86_64 and aarch64.
+- **On edo bumps (D2):** the full nightly set is required before merge.
+
+## 4. Script contract tests
+
+The existing shell tests (`test_partyplanner.sh`, `test_rpm2eif_args.sh`, ...) move with the
+scripts into `tools/build-scripts/tests/` and keep running. Each transform has an additional
+test asserting that the env vars and staged directories it provides match the script's declared
+contract ([04](04-build-scripts.md#the-script-contract)).
+
+## 5. No-bindeps guard
+
+CI fails if `cargo tree -p pint` contains any crate from the retired list
+([02](02-crate-layout.md#rules-enforced-in-ci)), or if `pint/Cargo.toml` contains `artifact`.

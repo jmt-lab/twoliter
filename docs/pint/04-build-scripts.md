@@ -1,0 +1,94 @@
+# Shared build scripts
+
+## Problem
+
+`twoliter/embedded/` holds about 8000 lines of bash, Dockerfile, specs, and data. The PoC
+*copied* `rpm2img`, `imghelper`, `partyplanner`, and `guest-images-helper` into its own tree
+(`src/variant/rpm2img/*.sh`), and they have already drifted. Today `twoliter/embedded/rpm2img`
+is 948 lines against 760 in the PoC copy, and `imghelper` is 1259 against 981. Forks like this
+do not converge.
+
+## Design: `tools/build-scripts` crate
+
+A data-only crate that is the single source of truth for every script and asset.
+
+```
+tools/build-scripts/
+  Cargo.toml
+  build.rs              # emits a file manifest + per-file sha256
+  scripts/              # moved from twoliter/embedded/ (git mv, history preserved)
+    rpm2img imghelper partyplanner guest-images-helper
+    rpm2eif eif2eif eif-sign-helper img2img
+    rpm2kit rpm2kmodkit rpm2migrations
+    docker-cargo docker-go ocihelper
+    rpmbuild-package    # NEW: extracted from build.Dockerfile `rpmbuild` stage
+    build-kit-repo      # NEW: extracted from build.Dockerfile `kitbuild`/`repobuild` stages
+  assets/
+    builder-group.spec metadata.spec
+    waves/*.toml
+  legacy/               # twoliter-only, deleted at cutover
+    build.Dockerfile build.Dockerfile.dockerignore Makefile.toml
+  tests/                # moved from twoliter/embedded/tests/
+  src/lib.rs
+```
+
+`src/lib.rs`:
+
+```rust
+pub struct Script { pub name: &'static str, pub body: &'static str, pub mode: u32 }
+pub const RPM2IMG: Script = /* include_str!("../scripts/rpm2img") */;
+// ...
+/// Every script and asset, for bulk staging and fingerprinting.
+pub fn all() -> &'static [Script];
+/// sha256 of every file, computed in build.rs.
+pub const FINGERPRINT: &str;
+```
+
+### Consumers
+
+- **twoliter:** `twoliter/src/tool-crates/embedded-bundle/build.rs` builds its tarball from
+  `tools/build-scripts/{scripts,assets,legacy}` instead of `twoliter/embedded/`. The runtime
+  layout under `build/tools/` stays the same, so twoliter's behavior does not change.
+- **pint:** transforms stage only the scripts they need, by constant, into the environment's
+  `bin/`.
+
+## Extracting `build.Dockerfile` logic
+
+`build.Dockerfile` has inline `RUN` bodies that are themselves build logic: rpmbuild flags,
+macros and bconds, module-signing defines, repo creation. The PoC reimplemented these in Rust
+(`src/rpm/package.rs`). To keep a single source:
+
+1. Move each substantive `RUN` body into a script under `scripts/`: `rpmbuild-package`,
+   `build-kit-repo`, `rpm-macros-and-bconds`, and so on.
+2. `build.Dockerfile` keeps its `FROM`, `COPY`, mount, and `unplug`/`pipesys` scaffolding and
+   calls the script.
+3. The pint transforms call the same scripts with the same env vars.
+
+Exit criterion: twoliter build outputs are unchanged (verified with [11](11-testing.md)).
+
+## The script contract
+
+Every script that pint runs has a documented contract, kept as a header comment block in the
+script and mirrored in a test:
+
+- **Inputs:** env vars (for example `ARCH`, `VARIANT`, `VERSION_ID`, `BUILD_ID`, `IMAGE_NAME`,
+  `PROJECT_VENDOR`, `UKI_IMAGE`, ...) and staged directories (`rpms/`, `kits/<vendor>/<name>/<arch>/`,
+  `bin/`, ...).
+- **Outputs:** files written to a declared output directory.
+- **Tools:** required executables, either from the SDK or provided by the pint multicall
+  ([03](03-multicall-tools.md)).
+
+A transform owns exactly one contract. Changing a contract means updating the script, its
+twoliter caller, and its pint transform in the same PR.
+
+## Porting to Rust (D9)
+
+Scripts stay as primitives. A script may be replaced by Rust only when:
+
+1. the Rust implementation satisfies the same contract;
+2. differential tests ([11](11-testing.md)) show identical outputs on the reference projects;
+3. twoliter is retired, or twoliter is switched to call the Rust version through
+   `pint tool <name>`.
+
+Nobody plans ports up front. Candidates are judged by bug rate and testability, with
+`partyplanner` (pure layout arithmetic) as the most likely first one.

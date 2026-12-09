@@ -1,0 +1,98 @@
+# Legacy project loader (schema-version 1 and 2)
+
+## Requirement
+
+pint must build an existing twoliter project **without modifying it and without a conversion
+step**. A project is legacy when its `Twoliter.toml` has `schema-version = 1` or `2`.
+
+## Step 0: extract `tools/twoliter-project`
+
+Today `twoliter/src/project/` (the `Project` struct, `migrate/`, `lock/`, `vendor.rs`, overrides)
+and `schema_version.rs` live inside the twoliter binary crate. Move them into a library crate,
+`tools/twoliter-project`:
+
+- twoliter depends on it, with no behavior change;
+- pint depends on it, so it parses, migrates, verifies, and writes `Twoliter.lock` **exactly**
+  as twoliter does;
+- the `docker`/`krane` specific pieces of lock resolution sit behind a trait (`ImageResolver`).
+  twoliter implements it with `krane`, pint with edo's `oci` vendor / `ocilot`.
+
+As part of the same work, the v1/v2 schema parser recognizes `schema-version = 3` and fails with
+"this project uses schema-version 3; build it with `pint`".
+
+## Inputs and mapping
+
+| Legacy input | Read with | `ProjectModel` field |
+|---|---|---|
+| `Twoliter.toml` v1/v2 (v1 is migrated in memory) | `twoliter-project` | `release_version` (free-form string), `project_vendor`, `sdk`, `vendors`, `external_kits` |
+| `Twoliter.override` | `twoliter-project` | `overrides` |
+| `Twoliter.lock` | `twoliter-project::lock` | `lock` (sdk and kit digests, source image URIs) |
+| Cargo workspace (`packages/`, `kits/`, `variants/`) | `guppy::MetadataCommand` (already a workspace dependency) | package, kit, and variant discovery; `[build-dependencies]` become `depends` edges |
+| `packages/*/Cargo.toml` `[package.metadata.build-package]` | `buildsys::manifest::BuildPackage` | `Package` fields (external-files, package-name, source-groups, variant-sensitive, package-features, module-signing, releases-url) |
+| `packages/*/<rpm_name>.spec` | path convention, as in buildsys | `Package::spec` |
+| `kits/*/Cargo.toml` `[package.metadata.build-kit]` | `buildsys::manifest::BuildKit` | `Kit` (vendor, kit-name); packages come from build-dependencies |
+| `variants/*/Cargo.toml` `[package.metadata.build-variant]` | `buildsys::manifest::BuildVariant` | `Variant::manifest`, used verbatim |
+| `sources/` workspace | path, plus `source-groups` | input sets for packages that build first-party code |
+
+### Input sets
+
+A package's unique-id must change exactly when buildsys's `rerun-if-changed` set would trigger a
+rebuild. The legacy loader computes `Package::inputs` with buildsys's existing rules: the package
+directory, every listed `source-groups` directory under `sources/`, and the external-file
+digests. That rule code is extracted from `tools/buildsys/src/{builder,project,spec}.rs` into
+`buildsys` library functions, so twoliter and pint share it.
+
+### External files
+
+Every `external-files` entry already carries a `sha512`. That maps directly to an edo lookaside
+source with `ref = "sha512:<digest>"` plus the upstream URL. `force-upstream` disables the
+lookaside cache for that entry. The lookaside URL scheme (`<cache>/<file>/<sha512>/<file>`) is
+reused from `tools/buildsys/src/cache.rs`, not reimplemented. No `just sync` digest pass is
+needed.
+
+`bundle-modules = ["go"|"rust"]` entries produce a vendoring transform node in front of the
+package ([08](08-transforms.md#module-bundling)).
+
+## State isolation (D12)
+
+In legacy mode pint:
+- keeps all of its state under `<root>/build/pint/` (edo storage, logs, in-memory lock
+  translation);
+- never writes `edo.lock.json` into the project;
+- reads `Twoliter.lock` and writes it only on `pint update`, through `twoliter-project`, in the
+  exact twoliter format, using a `TwoliterLockStore` plugged into edo
+  ([15-edo-lock-store](15-edo-lock-store.md));
+- leaves `build/tools`, `build/rpms`, `build/kits`, and `build/images` alone unless
+  `--legacy-layout` is given.
+
+That allows `twoliter make build` and `pint build` to run against the same checkout, which the
+differential tests depend on.
+
+## Legacy output layout (D7)
+
+`pint build ... --legacy-layout` (or `pint export --legacy-layout <target>` after a build)
+materializes artifacts from edo storage into twoliter's layout:
+
+```
+build/rpms/<package>/*.rpm
+build/kits/<kit>/<arch>/...
+build/images/<arch>-<variant>/<version>-<build-id>/...   (plus the `latest` symlink)
+build/external-kits/<vendor>/<kit>/<arch>/...
+```
+
+Exact paths are taken from twoliter's `Makefile.toml` and `buildsys` constants and asserted by a
+test. The purpose is that `twoliter publish` / `cargo make ami` / `repo` can consume pint-built
+artifacts during the transition.
+
+## Failure behavior
+
+- An unknown `build-*` metadata key is a hard error, the same as buildsys.
+- A package directory without `Cargo.toml` is ignored, the same as cargo.
+- A project that mixes legacy metadata with v3 `package.toml` is only valid under schema-version
+  3 ([07](07-schema-v3.md#mixed-mode)).
+
+## Reference projects
+
+The loader must load all of `tests/projects/{project1,local-kit,external-kit,guest-images-kit,guest-images-graph}`
+and the upstream `bottlerocket-core-kit`, `bottlerocket-kernel-kit`, and `bottlerocket` repos.
+Golden `ProjectModel` JSON for the test projects is checked in ([11](11-testing.md)).
