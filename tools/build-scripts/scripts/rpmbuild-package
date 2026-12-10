@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+#
+# Build a package's binary RPMs with reproducible metadata.
+#
+# Run as the builder from its home, after `rpmbuild-prepare` and
+# `rpmbuild-builddep`. The dist tag is set as the `Release` field in
+# Bottlerocket RPMs, in the form
+# <timestamp of latest commit>.<latest commit short sha>.br1. '-dirty' is
+# removed from the commit sha: '-' is an illegal character for the Release
+# field and '-dirty' may not be accurate to the state of the actual package
+# being built.
+#
+# Inputs:
+#   --module-signing-key=PATH   if this file exists, kernel modules are signed
+#                               with it
+#   env PACKAGE, ARCH, BUILD_ID
+#   env BUILD_ID_TIMESTAMP      Unix seconds; must be numeric
+#   env RPMBUILD_WRAPPER        optional command that rpmbuild is run under
+#                               (twoliter uses `unplug` to cut network access)
+#   cwd                         the builder's home
+# Outputs:
+#   ./rpmbuild/RPMS/<arch>/*.rpm
+# Tools:
+#   SDK: rpmbuild
+
+for opt in "$@"; do
+   optarg="$(expr "${opt}" : '[^=]*=\(.*\)')"
+   case "${opt}" in
+      --module-signing-key=*) key="${optarg}" ;;
+      *) echo "rpmbuild-package: unknown option '${opt}'" >&2; exit 2 ;;
+   esac
+done
+: "${key:?--module-signing-key is required}"
+
+# Require a numeric BUILD_ID_TIMESTAMP; an empty value silently disables
+# rpm's mtime clamp and buildtime override.
+if [[ -z "${BUILD_ID_TIMESTAMP:-}" ]] || \
+   ! [[ "${BUILD_ID_TIMESTAMP}" =~ ^[0-9]+$ ]]; then
+    echo "BUILD_ID_TIMESTAMP must be a Unix seconds value for reproducible RPMs, got '${BUILD_ID_TIMESTAMP:-}'" >&2;
+    exit 1;
+fi && \
+# Packages that have the module-signing key turn on module signing and get a
+# macro naming the key.
+signing=() && \
+if [[ -f "${key}" ]]; then
+    signing=(--define "cross_sign_kernel_modules 1" --define "_cross_module_signing_key ${key}");
+fi && \
+${RPMBUILD_WRAPPER:+"${RPMBUILD_WRAPPER}"} \
+  rpmbuild -bb --clean \
+    --undefine _auto_set_build_flags \
+    --define "_target_cpu ${ARCH}" \
+    --define "_buildtime ${BUILD_ID_TIMESTAMP}" \
+    --define "dist .${BUILD_ID_TIMESTAMP}.${BUILD_ID//-dirty/}.br1" \
+    "${signing[@]}" \
+    rpmbuild/SPECS/"${PACKAGE}".spec

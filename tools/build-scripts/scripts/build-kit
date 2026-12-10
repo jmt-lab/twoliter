@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+#
+# Build a kit from a set of built packages.
+#
+# Inputs:
+#   --rpms-dir=DIR     built RPMs, with per-package subdirectories
+#   --output-dir=DIR   the (empty) destination
+#   env ARCH, KIT, VERSION_ID, BUILD_ID, BUILD_ID_TIMESTAMP
+#   env PACKAGE_DEPENDENCIES   space-separated packages to include
+# Outputs:
+#   see `rpm2kit`
+# Tools:
+#   rpm2kit (sibling script)
+
+for opt in "$@"; do
+   optarg="$(expr "${opt}" : '[^=]*=\(.*\)')"
+   case "${opt}" in
+      --rpms-dir=*) rpms_dir="${optarg}" ;;
+      --output-dir=*) output_dir="${optarg}" ;;
+      *) echo "build-kit: unknown option '${opt}'" >&2; exit 2 ;;
+   esac
+done
+: "${rpms_dir:?--rpms-dir is required}"
+: "${output_dir:?--output-dir is required}"
+
+# PACKAGE_DEPENDENCIES is a single string, so this passes one `--package=`
+# argument holding every name; `rpm2kit` splits it.
+"${0%/*}"/rpm2kit \
+    --packages-dir="${rpms_dir}" \
+    --arch="${ARCH}" \
+    "${PACKAGE_DEPENDENCIES[@]/#/--package=}" \
+    --output-dir="${output_dir}"

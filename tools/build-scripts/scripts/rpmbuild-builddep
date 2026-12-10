@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+#
+# Install a package's build dependencies and stage its sources.
+#
+# Links the RPMs built so far into a local repo, then has dnf install the
+# spec's BuildRequires from that repo plus every kit dependency's repo. Run as
+# root from the builder's home, after `rpmbuild-prepare`.
+#
+# Inputs:
+#   --rpms-dir=DIR            built RPMs, with per-package subdirectories
+#   --kits-dir=DIR            local kits, as `<kit>/<arch>/` repos
+#   --external-kits-dir=DIR   external kits, as `<vendor>/<kit>/<arch>/` repos
+#   --sources-dir=DIR         the package directory whose top-level files are
+#                             copied into SOURCES
+#   env PACKAGE, ARCH, PACKAGE_DEPENDENCIES, KIT_DEPENDENCIES,
+#       EXTERNAL_KIT_DEPENDENCIES
+#   cwd                       the builder's home, with `.rpmmacros` and
+#                             `rpmbuild/{SPECS,SOURCES,RPMS}`
+# Outputs:
+#   installed build dependencies, ./rpmbuild/RPMS repodata,
+#   ./rpmbuild/SOURCES/*, /root/.rpmmacros
+# Tools:
+#   SDK: find, ln, createrepo_c, dnf, cp, tr
+#   rpm-local-repo (sourced)
+
+for opt in "$@"; do
+   optarg="$(expr "${opt}" : '[^=]*=\(.*\)')"
+   case "${opt}" in
+      --rpms-dir=*) rpms_dir="${optarg}" ;;
+      --kits-dir=*) kits_dir="${optarg}" ;;
+      --external-kits-dir=*) external_kits_dir="${optarg}" ;;
+      --sources-dir=*) sources_dir="${optarg}" ;;
+      *) echo "rpmbuild-builddep: unknown option '${opt}'" >&2; exit 2 ;;
+   esac
+done
+: "${rpms_dir:?--rpms-dir is required}"
+: "${kits_dir:?--kits-dir is required}"
+: "${external_kits_dir:?--external-kits-dir is required}"
+: "${sources_dir:?--sources-dir is required}"
+
+# shellcheck source=rpm-local-repo
+. "${0%/*}/rpm-local-repo"
+
+link_rpms "${rpms_dir}" '*.rpm' ./rpmbuild/RPMS && \
+make_local_repo ./rpmbuild/RPMS && \
+cp .rpmmacros /root/.rpmmacros && \
+kit_repo_args "${kits_dir}" "${external_kits_dir}" && \
+echo "${KIT_REPOS[@]}" && \
+echo "${EXTERNAL_KIT_REPOS[@]}" && \
+dnf -y \
+  --disablerepo '*' \
+  --repofrompath repo,./rpmbuild/RPMS \
+  --enablerepo 'repo' \
+  "${KIT_REPOS[@]}" \
+  "${EXTERNAL_KIT_REPOS[@]}" \
+  --nogpgcheck \
+  --forcearch "${ARCH}" \
+  builddep rpmbuild/SPECS/"${PACKAGE}".spec && \
+find "${sources_dir}" \
+  -maxdepth 1 \
+  -not -path '*/\.*' \
+  -type f \
+  -exec cp {} ./rpmbuild/SOURCES/ \;

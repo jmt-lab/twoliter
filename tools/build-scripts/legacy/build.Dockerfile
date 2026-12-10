@@ -60,15 +60,8 @@ ENV PACKAGE=${PACKAGE} ARCH=${ARCH}
 COPY ./packages/${PACKAGE}/${PACKAGE}.spec .
 
 # Copy over the target-specific macros, and put sources in the right place.
-# The SDK's platform macros set `%source_date_epoch_from_changelog 0`, which
-# also drops `%clamp_mtime_to_source_date_epoch` to 0 since the latter
-# defaults to the former. Re-enable the clamp so cpio mtimes track
-# SOURCE_DATE_EPOCH rather than the install wall-clock.
-RUN \
-   cp "/usr/lib/rpm/platform/${ARCH}-bottlerocket/macros" .rpmmacros \
-   && echo '%clamp_mtime_to_source_date_epoch 1' >> .rpmmacros \
-   && cat ${PACKAGE}.spec >> rpmbuild/SPECS/${PACKAGE}.spec \
-   && find . -maxdepth 1 -not -path '*/\.*' -type f -exec mv {} rpmbuild/SOURCES/ \; \
+RUN --mount=target=/host \
+   /host/build/tools/rpmbuild-prepare \
    && echo ${NOCACHE}
 
 RUN --mount=target=/host \
@@ -81,56 +74,18 @@ RUN --mount=target=/host \
     fi
 
 RUN --mount=target=/host \
-    cp /host/build/tools/builder-group.spec rpmbuild/SPECS/builder-group.spec \
-    && rpmbuild -bb --clean \
-         --undefine _auto_set_build_flags \
-         --define "_target_cpu ${ARCH}" \
-         rpmbuild/SPECS/builder-group.spec
+    /host/build/tools/builder-group-rpm \
+      --spec=/host/build/tools/builder-group.spec
 
 USER root
 ARG BYPASS_SOCKET
 RUN --mount=target=/host \
     /host/build/tools/pipesys link --fd-socket "${BYPASS_SOCKET}" --target /bypass && \
-    find /bypass/build/rpms/ -mindepth 1 -maxdepth 1 -name '*.rpm' -size +0c -print -exec \
-      ln -snft ./rpmbuild/RPMS {} \+ && \
-    for pkg in ${PACKAGE_DEPENDENCIES} ; do \
-      [ -d "/bypass/build/rpms/${pkg}" ] || continue ; \
-      find /bypass/build/rpms/${pkg}/ -mindepth 1 -maxdepth 1 -name '*.rpm' -size +0c -print -exec \
-        ln -snft ./rpmbuild/RPMS {} \+ ; \
-    done && \
-    createrepo_c \
-      -o ./rpmbuild/RPMS \
-      -x '*-debuginfo-*.rpm' \
-      -x '*-debugsource-*.rpm' \
-      --no-database \
-      ./rpmbuild/RPMS && \
-    cp .rpmmacros /root/.rpmmacros && \
-    declare -a KIT_REPOS && \
-    for kit in ${KIT_DEPENDENCIES} ; do \
-      KIT_REPOS+=("--repofrompath=${kit},/bypass/build/kits/${kit}/${ARCH}" --enablerepo "${kit}") ; \
-    done && \
-    echo "${KIT_REPOS[@]}" && \
-    declare -a EXTERNAL_KIT_REPOS && \
-    for kit in ${EXTERNAL_KIT_DEPENDENCIES} ; do \
-      REPO_NAME="$(tr -s '/' '-' <<< "${kit}")" && \
-      REPO_PATH="/bypass/build/external-kits/${kit}/${ARCH}" && \
-      EXTERNAL_KIT_REPOS+=("--repofrompath=${REPO_NAME},${REPO_PATH}" --enablerepo "${REPO_NAME}"); \
-    done && \
-    echo "${EXTERNAL_KIT_REPOS[@]}" && \
-    dnf -y \
-      --disablerepo '*' \
-      --repofrompath repo,./rpmbuild/RPMS \
-      --enablerepo 'repo' \
-      "${KIT_REPOS[@]}" \
-      "${EXTERNAL_KIT_REPOS[@]}" \
-      --nogpgcheck \
-      --forcearch "${ARCH}" \
-      builddep rpmbuild/SPECS/${PACKAGE}.spec && \
-    find "/bypass/packages/${PACKAGE}" \
-      -maxdepth 1 \
-      -not -path '*/\.*' \
-      -type f \
-      -exec cp {} ./rpmbuild/SOURCES/ \; && \
+    /host/build/tools/rpmbuild-builddep \
+      --rpms-dir=/bypass/build/rpms \
+      --kits-dir=/bypass/build/kits \
+      --external-kits-dir=/bypass/build/external-kits \
+      --sources-dir="/bypass/packages/${PACKAGE}" && \
     rm /bypass
 
 USER builder
@@ -144,32 +99,9 @@ RUN --mount=source=.cargo/twoliter_cargo_config.toml,target=/home/builder/rpmbui
     --mount=target=/host \
     # Mode 0444: rpmbuild runs as builder.
     --mount=type=secret,id=module-signing-key.pem,target=/run/secrets/module-signing-key.pem,mode=0444 \
-    # Require a numeric BUILD_ID_TIMESTAMP; an empty value silently disables
-    # rpm's mtime clamp and buildtime override.
-    if [[ -z "${BUILD_ID_TIMESTAMP:-}" ]] || \
-       ! [[ "${BUILD_ID_TIMESTAMP}" =~ ^[0-9]+$ ]]; then \
-        echo "BUILD_ID_TIMESTAMP must be a Unix seconds value for reproducible RPMs, got '${BUILD_ID_TIMESTAMP:-}'" >&2; \
-        exit 1; \
-    fi && \
-    # Packages that have the module-signing key turn on module signing and get a
-    # macro naming the key.
-    key=/run/secrets/module-signing-key.pem && \
-    signing=() && \
-    if [[ -f "${key}" ]]; then \
-        signing=(--define "cross_sign_kernel_modules 1" --define "_cross_module_signing_key ${key}"); \
-    fi && \
-    # The dist tag is set as the `Release` field in Bottlerocket RPMs. Define it to be
-    # in the form <timestamp of latest commit>.<latest commit short sha>.br1
-    # Remove '-dirty' from the commit sha: '-' is an illegal character for the Release field
-    # and '-dirty' may not be accurate to the state of the actual package being built.
-    /host/build/tools/unplug \
-      rpmbuild -bb --clean \
-        --undefine _auto_set_build_flags \
-        --define "_target_cpu ${ARCH}" \
-        --define "_buildtime ${BUILD_ID_TIMESTAMP}" \
-        --define "dist .${BUILD_ID_TIMESTAMP}.${BUILD_ID//-dirty/}.br1" \
-        "${signing[@]}" \
-        rpmbuild/SPECS/${PACKAGE}.spec
+    RPMBUILD_WRAPPER="/host/build/tools/unplug" \
+      /host/build/tools/rpmbuild-package \
+        --module-signing-key=/run/secrets/module-signing-key.pem
 
 # Copies RPM packages to the output directory that buildsys expects.
 USER root
@@ -178,10 +110,10 @@ ARG OUTPUT_SOCKET
 RUN --mount=target=/host \
     /host/build/tools/pipesys link --fd-socket "${OUTPUT_SOCKET}" --target /output && \
     rm -rf /output/* && \
-    find /home/builder/rpmbuild/RPMS -type f -name 'bottlerocket-builder-group-*.rpm' -delete && \
-    cp /home/builder/rpmbuild/RPMS/*/*.rpm /output/ && \
+    /host/build/tools/rpmbuild-collect \
+      --rpmbuild-dir=/home/builder/rpmbuild \
+      --output-dir=/output && \
     chown -R "${BUILDER_UID}:${BUILDER_UID}" /output/ && \
-    rm -f /home/builder/rpmbuild/RPMS/*/*.rpm && \
     rm /output && \
     touch /tmp/.${NOCACHE}
 
@@ -223,10 +155,8 @@ RUN --mount=target=/host \
     /host/build/tools/pipesys link --fd-socket "${BYPASS_SOCKET}" --target /bypass && \
     /host/build/tools/pipesys link --fd-socket "${OUTPUT_SOCKET}" --target /output && \
     rm -rf /output/* && \
-    /host/build/tools/rpm2kit \
-        --packages-dir=/bypass/build/rpms \
-        --arch="${ARCH}" \
-        "${PACKAGE_DEPENDENCIES[@]/#/--package=}" \
+    /host/build/tools/build-kit \
+        --rpms-dir=/bypass/build/rpms \
         --output-dir=/output && \
     chown -R "${BUILDER_UID}:${BUILDER_UID}" /output/ && \
     rm /output && \
@@ -266,31 +196,8 @@ ARG IMAGE_FORMAT
 
 USER builder
 WORKDIR /home/builder
-RUN \
-   export RPM_MACROS="generated.rpmmacros" \
-   && export RPM_BCONDS="generated.bconds" \
-   && echo "%_cross_variant ${VARIANT}" > "${RPM_MACROS}" \
-   && echo "%_cross_variant_platform ${VARIANT_PLATFORM}" >> "${RPM_MACROS}" \
-   && echo "%_cross_variant_runtime ${VARIANT_RUNTIME}" >> "${RPM_MACROS}" \
-   && echo "%_cross_variant_family ${VARIANT_FAMILY}" >> "${RPM_MACROS}" \
-   && echo "%_cross_variant_flavor ${VARIANT_FLAVOR:-none}" >> "${RPM_MACROS}" \
-   && echo "%_topdir /home/builder/rpmbuild" >> "${RPM_MACROS}" \
-   && echo "%bcond_without $(V=${VARIANT_PLATFORM,,}; echo ${V//-/_})_platform" > "${RPM_BCONDS}" \
-   && echo "%bcond_without $(V=${VARIANT_RUNTIME,,}; echo ${V//-/_})_runtime" >> "${RPM_BCONDS}" \
-   && echo "%bcond_without $(V=${VARIANT_FAMILY,,}; echo ${V//-/_})_family" >> "${RPM_BCONDS}" \
-   && echo "%bcond_without $(V=${VARIANT_FLAVOR:-no}; V=${V,,}; echo ${V//-/_})_flavor" >> "${RPM_BCONDS}" \
-   && echo -e -n "${FIPS:+%bcond_without fips\n}" >> "${RPM_BCONDS}" \
-   && echo -e -n "${NVIDIA_DUAL_BRANCH:+%bcond_without nvidia_dual_branch\n}" >> "${RPM_BCONDS}" \
-   && echo -e -n "${UEFI_SECURE_BOOT:+%bcond_without uefi_secure_boot\n}" >> "${RPM_BCONDS}" \
-   && echo -e -n "${XFS_DATA_PARTITION:+%bcond_without xfs_data_partition\n}" >> "${RPM_BCONDS}" \
-   && echo -e -n "${EROFS_ROOT_PARTITION:+%bcond_without erofs_root_partition\n}" >> "${RPM_BCONDS}" \
-   && echo -e -n "${IN_PLACE_UPDATES:+%bcond_without in_place_updates\n}" >> "${RPM_BCONDS}" \
-   && echo -e -n "${HOST_CONTAINERS:+%bcond_without host_containers\n}" >> "${RPM_BCONDS}" \
-   && echo -e -n "${EXTERNAL_KMOD_DEVELOPMENT:+%bcond_without external_kmod_development\n}" >> "${RPM_BCONDS}" \
-   && echo -e -n "${ENCRYPTED_STORAGE:+%bcond_without encrypted_storage\n}" >> "${RPM_BCONDS}" \
-   && echo -e -n "${EPHEMERAL_ENCRYPTION_KEYS:+%bcond_without ephemeral_encryption_keys\n}" >> "${RPM_BCONDS}" \
-   && echo -e -n "${STANDALONE_IMAGE:+%bcond_without standalone_image\n}" >> "${RPM_BCONDS}" \
-   && echo -e -n "$([ "${IMAGE_FORMAT}" = "uki" ] && echo '%bcond_without uki_image\n')" >> "${RPM_BCONDS}"
+RUN --mount=target=/host \
+   /host/build/tools/rpm-macros-and-bconds
 
 # =^..^= =^..^= =^..^= =^..^= =^..^= =^..^= =^..^= =^..^= =^..^= =^..^= =^..^= =^..^= =^..^=
 # Creates an RPM repository from packages created in Section 1 and kits from Section 2.
@@ -314,21 +221,8 @@ USER builder
 
 # Build the metadata RPM for the variant.
 RUN --mount=target=/host \
-   # Require a numeric BUILD_ID_TIMESTAMP so SOURCE_DATE_EPOCH reaches rpm.
-   if [[ -z "${BUILD_ID_TIMESTAMP:-}" ]] || \
-      ! [[ "${BUILD_ID_TIMESTAMP}" =~ ^[0-9]+$ ]]; then \
-       echo "BUILD_ID_TIMESTAMP must be a Unix seconds value for reproducible RPMs, got '${BUILD_ID_TIMESTAMP:-}'" >&2; \
-       exit 1; \
-   fi \
-   && cat "/usr/lib/rpm/platform/${ARCH}-bottlerocket/macros" generated.rpmmacros > .rpmmacros \
-   && echo '%clamp_mtime_to_source_date_epoch 1' >> .rpmmacros \
-   && cat generated.bconds /host/build/tools/metadata.spec >> rpmbuild/SPECS/metadata.spec \
-   && rpmbuild -ba --clean \
-      --undefine _auto_set_build_flags \
-      --define "_target_cpu ${ARCH}" \
-      --define "_buildtime ${BUILD_ID_TIMESTAMP}" \
-      rpmbuild/SPECS/metadata.spec \
-   && rpm -qp --provides rpmbuild/RPMS/${ARCH}/bottlerocket-metadata-*.${ARCH}.rpm \
+   /host/build/tools/build-metadata-rpm \
+     --spec=/host/build/tools/metadata.spec \
    && echo ${NOCACHE}
 
 WORKDIR /root
@@ -339,51 +233,13 @@ RUN --mount=target=/host \
     /host/build/tools/pipesys link --fd-socket "${BYPASS_SOCKET}" --target /bypass && \
     /host/build/tools/pipesys link --fd-socket "${OUTPUT_SOCKET}" --target /output && \
     rm -rf /output/* && \
-    mkdir -p ./rpmbuild/RPMS && \
-    find /bypass/build/rpms/ -mindepth 1 -maxdepth 1 -name "*.${ARCH}.rpm" -size +0c -print -exec \
-      ln -snft ./rpmbuild/RPMS {} \+ && \
-    for pkg in ${PACKAGE_DEPENDENCIES} ; do \
-      [ -d "/bypass/build/rpms/${pkg}" ] || continue ; \
-      find /bypass/build/rpms/${pkg}/ -mindepth 1 -maxdepth 1 -name "*.${ARCH}.rpm" -size +0c -print -exec \
-        ln -snft ./rpmbuild/RPMS {} \+ ; \
-    done && \
-    ln -snf /home/builder/rpmbuild/RPMS/*/*.rpm ./rpmbuild/RPMS && \
-    createrepo_c \
-      -o ./rpmbuild/RPMS \
-      -x '*-debuginfo-*.rpm' \
-      -x '*-debugsource-*.rpm' \
-      --no-database \
-      ./rpmbuild/RPMS && \
-    echo '%_dbpath %{_sharedstatedir}/rpm' >> /etc/rpm/macros && \
-    declare -a KIT_REPOS && \
-    for kit in ${KIT_DEPENDENCIES} ; do \
-      KIT_REPOS+=("--repofrompath=${kit},/bypass/build/kits/${kit}/${ARCH}" --enablerepo "${kit}") ; \
-    done && \
-    declare -a EXTERNAL_KIT_REPOS && \
-    for kit in ${EXTERNAL_KIT_DEPENDENCIES} ; do \
-      REPO_NAME="$(tr -s '/' '-' <<< "${kit}")" && \
-      REPO_PATH="/bypass/build/external-kits/${kit}/${ARCH}" && \
-      EXTERNAL_KIT_REPOS+=("--repofrompath=${REPO_NAME},${REPO_PATH}" --enablerepo "${REPO_NAME}"); \
-    done && \
-    echo "${EXTERNAL_KIT_REPOS[@]}" && \
-    mkdir -p /local/rpms /local/sbom-rpms && \
-    download_dir_opt="$(dnf install --help | grep -Fwq downloaddir && echo "--downloaddir /local/rpms" ||:)" && \
-    dnf -y \
-      --disablerepo '*' \
-      --repofrompath repo,./rpmbuild/RPMS \
-      --enablerepo 'repo' \
-      "${KIT_REPOS[@]}" \
-      "${EXTERNAL_KIT_REPOS[@]}" \
-      --nogpgcheck \
-      --forcearch "${ARCH}" \
-      --setopt=cachedir=/local/rpms \
-      install \
-        --downloadonly \
-	${download_dir_opt} \
-        $(printf "bottlerocket-%s\n" metadata metadata-sbom ${PACKAGES}) && \
-    find /local/rpms -mindepth 2 -type f -name '*-sbom-*.rpm' -exec mv -t /local/sbom-rpms {} + && \
-    find /local/rpms -mindepth 2 -type f -name '*.rpm' -exec mv -t /local/rpms {} + && \
-    find /local/rpms -mindepth 1 ! -name '*.rpm' -delete && \
+    /host/build/tools/fetch-variant-rpms \
+      --rpms-dir=/bypass/build/rpms \
+      --metadata-rpms-dir=/home/builder/rpmbuild/RPMS \
+      --kits-dir=/bypass/build/kits \
+      --external-kits-dir=/bypass/build/external-kits \
+      --package-dir=/local/rpms \
+      --sbom-package-dir=/local/sbom-rpms && \
     rm /output && \
     rm /bypass && \
     echo ${NOCACHE}
@@ -469,52 +325,12 @@ RUN --mount=target=/host \
     --mount=type=secret,id=aws-session-token.env,target=/root/.aws/aws-session-token.env \
     /host/build/tools/pipesys link --fd-socket "${BYPASS_SOCKET}" --target /bypass && \
     /host/build/tools/pipesys link --fd-socket "${OUTPUT_SOCKET}" --target /output && \
-    if [ "${IMAGE_FORMAT}" = "eif" ]; then \
-      # EIF variants produce a self-contained sidecar EIF plus a GPT disk \
-      # image and bare kernel. `rpm2eif` accepts the same feature flags as \
-      # `rpm2img` and validates each one -- most are hard-rejected for EIF \
-      # (secure-boot, IPU, encrypted-storage, xfs-data, non-erofs root) so \
-      # that misconfiguration surfaces at build time rather than being \
-      # silently ignored. `--os-image-size-gib` is honored: when set, the \
-      # GPT disk image is padded to that exact size (useful for downstream \
-      # host-embedding steps). \
-      /host/build/tools/rpm2eif \
-        --package-dir=/local/rpms \
-        --sbom-package-dir=/local/sbom-rpms \
-        --output-dir=/output \
-        --external-kits-path="/bypass/build/external-kits" \
-        --os-image-size-gib="${OS_IMAGE_SIZE_GIB}" \
-        ${XFS_DATA_PARTITION:+--with-xfs-data-partition=yes} \
-        ${EROFS_ROOT_PARTITION:+--with-erofs-root-partition=yes} \
-        ${UEFI_SECURE_BOOT:+--with-uefi-secure-boot=yes} \
-        ${IN_PLACE_UPDATES:+--with-in-place-updates=yes} \
-        ${ENCRYPTED_STORAGE:+--with-encrypted-storage=yes} \
-        ${EPHEMERAL_ENCRYPTION_KEYS:+--with-ephemeral-encryption-keys=yes} \
-        ${EIF_KERNEL_FORMAT:+--eif-kernel-format=${EIF_KERNEL_FORMAT}} \
-        --with-standalone-image="${STANDALONE_IMAGE:-no}" ; \
-    else \
-      /host/build/tools/rpm2img \
-        --package-dir=/local/rpms \
-        --sbom-package-dir=/local/sbom-rpms \
-        --output-dir=/output \
-        --external-kits-path="/bypass/build/external-kits" \
-        --output-fmt="${IMAGE_FORMAT}" \
-        --os-image-size-gib="${OS_IMAGE_SIZE_GIB}" \
-        --data-image-size-gib="${DATA_IMAGE_SIZE_GIB}" \
-        --os-image-publish-size-gib="${OS_IMAGE_PUBLISH_SIZE_GIB}" \
-        --data-image-publish-size-gib="${DATA_IMAGE_PUBLISH_SIZE_GIB}" \
-        --partition-plan="${PARTITION_PLAN}" \
-        --ovf-template="/bypass/variants/${VARIANT_NAME}/template.ovf" \
-        --guest-images="${GUEST_IMAGES}" \
-        ${XFS_DATA_PARTITION:+--with-xfs-data-partition=yes} \
-        ${EROFS_ROOT_PARTITION:+--with-erofs-root-partition=yes} \
-        ${UEFI_SECURE_BOOT:+--with-uefi-secure-boot=yes} \
-        ${IN_PLACE_UPDATES:+--with-in-place-updates=yes} \
-        ${ENCRYPTED_STORAGE:+--with-encrypted-storage=yes} \
-        ${EPHEMERAL_ENCRYPTION_KEYS:+--with-ephemeral-encryption-keys=yes} \
-        $([ "${IMAGE_FORMAT}" = "uki" ] && echo "--with-uki-image=yes") \
-        --with-standalone-image="${STANDALONE_IMAGE:-no}" ; \
-    fi && \
+    /host/build/tools/build-variant-image \
+      --package-dir=/local/rpms \
+      --sbom-package-dir=/local/sbom-rpms \
+      --output-dir=/output \
+      --external-kits-dir=/bypass/build/external-kits \
+      --ovf-template="/bypass/variants/${VARIANT_NAME}/template.ovf" && \
     rm -rf /local/rpms && \
     chown -R "${BUILDER_UID}:${BUILDER_UID}" /output/ && \
     rm /output && \
@@ -541,19 +357,10 @@ USER root
 RUN --mount=target=/host \
     /host/build/tools/pipesys link --fd-socket "${BYPASS_SOCKET}" --target /bypass && \
     /host/build/tools/pipesys link --fd-socket "${OUTPUT_SOCKET}" --target /output && \
-    mkdir -p /local/migrations; \
-    if [[ -n "${IN_PLACE_UPDATES}" ]]; then \
-        find /bypass/build/rpms/ -maxdepth 2 -type f \
-            -name "bottlerocket-migrations-*.rpm" \
-            -not -iname '*debuginfo*' \
-            -exec cp '{}' '/local/migrations/' ';' && \
-        /host/build/tools/rpm2migrations \
-            --package-dir=/local/migrations \
-            --output-dir=/output; \
-    else \
-        mkdir -p /output/${VERSION_ID}-${BUILD_ID} && \
-        touch /output/${VERSION_ID}-${BUILD_ID}/.no-migrations; \
-    fi; \
+    /host/build/tools/build-migrations \
+      --rpms-dir=/bypass/build/rpms \
+      --work-dir=/local/migrations \
+      --output-dir=/output; \
     chown -R "${BUILDER_UID}:${BUILDER_UID}" /output && \
     rm -rf /local/migrations && \
     rm /output && \
@@ -586,20 +393,10 @@ WORKDIR /tmp
 RUN --mount=target=/host \
     /host/build/tools/pipesys link --fd-socket "${BYPASS_SOCKET}" --target /bypass && \
     /host/build/tools/pipesys link --fd-socket "${OUTPUT_SOCKET}" --target /output && \
-    mkdir -p /local/archives; \
-    if [[ -n "${EXTERNAL_KMOD_DEVELOPMENT}" ]]; then \
-        KERNEL="$(printf "%s\n" ${PACKAGES} | awk '/^kernel-/{print $1}')" && \
-        find /bypass/build/ -type f \
-            -name "bottlerocket-${KERNEL}-archive-*.${ARCH}.rpm" \
-            -exec cp '{}' '/local/archives/' ';' && \
-        /host/build/tools/rpm2kmodkit \
-            --archive-dir=/local/archives \
-            --toolchain-dir=/toolchain \
-            --output-dir=/output; \
-    else \
-        mkdir -p /output/${VERSION_ID}-${BUILD_ID} && \
-        touch /output/${VERSION_ID}-${BUILD_ID}/.no-kmod-kit; \
-    fi; \
+    /host/build/tools/build-kmodkit \
+      --build-dir=/bypass/build \
+      --work-dir=/local/archives \
+      --output-dir=/output; \
     chown -R "${BUILDER_UID}:${BUILDER_UID}" /output/ && \
     rm -rf /local/archives && \
     rm /output && \
@@ -679,31 +476,10 @@ RUN --mount=target=/host \
     /host/build/tools/pipesys link --fd-socket "${BYPASS_SOCKET}" --target /bypass && \
     /host/build/tools/pipesys link --fd-socket "${OUTPUT_SOCKET}" --target /output && \
     rm -rf /output/* && \
-    if [[ "${IMAGE_FORMAT}" == "eif" ]]; then \
-      /host/build/tools/eif2eif \
-        --input-dir="/bypass/build/images/${ARCH}-${VARIANT_NAME}/${VERSION_ID}-${BUILD_ID}" \
-        --output-dir=/output \
-        --os-image-size-gib="${OS_IMAGE_SIZE_GIB}" \
-        ${EROFS_ROOT_PARTITION:+--with-erofs-root-partition=yes} \
-        --with-standalone-image="${STANDALONE_IMAGE:-no}" ; \
-    else \
-    /host/build/tools/img2img \
+    /host/build/tools/repack-variant-image \
       --input-dir="/bypass/build/images/${ARCH}-${VARIANT_NAME}/${VERSION_ID}-${BUILD_ID}" \
       --output-dir=/output \
-      --output-fmt="${IMAGE_FORMAT}" \
-      --os-image-size-gib="${OS_IMAGE_SIZE_GIB}" \
-      --data-image-size-gib="${DATA_IMAGE_SIZE_GIB}" \
-      --os-image-publish-size-gib="${OS_IMAGE_PUBLISH_SIZE_GIB}" \
-      --data-image-publish-size-gib="${DATA_IMAGE_PUBLISH_SIZE_GIB}" \
-      --partition-plan="${PARTITION_PLAN}" \
-      --ovf-template="/bypass/variants/${VARIANT_NAME}/template.ovf" \
-      ${EROFS_ROOT_PARTITION:+--with-erofs-root-partition=yes} \
-      ${UEFI_SECURE_BOOT:+--with-uefi-secure-boot=yes} \
-      ${IN_PLACE_UPDATES:+--with-in-place-updates=yes} \
-      $([ "${IMAGE_FORMAT}" = "uki" ] && echo "--with-uki-image=yes") \
-      --with-standalone-image="${STANDALONE_IMAGE:-no}" \
-      --guest-images="${GUEST_IMAGES}" ; \
-    fi && \
+      --ovf-template="/bypass/variants/${VARIANT_NAME}/template.ovf" && \
     chown -R "${BUILDER_UID}:${BUILDER_UID}" /output/ && \
     rm /output && \
     rm /bypass && \

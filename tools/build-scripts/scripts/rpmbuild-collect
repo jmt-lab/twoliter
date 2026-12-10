@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+#
+# Copy a package build's RPMs to the output directory.
+#
+# The builder-group RPM, which only exists to satisfy the build, is dropped.
+# The copied RPMs are removed from the rpmbuild tree afterwards so a later
+# build in the same tree starts clean.
+#
+# Inputs:
+#   --rpmbuild-dir=DIR   the rpmbuild tree, with `RPMS/<arch>/*.rpm`
+#   --output-dir=DIR     the (empty) destination
+# Outputs:
+#   <output-dir>/*.rpm
+# Tools:
+#   SDK: find, cp, rm
+
+for opt in "$@"; do
+   optarg="$(expr "${opt}" : '[^=]*=\(.*\)')"
+   case "${opt}" in
+      --rpmbuild-dir=*) rpmbuild_dir="${optarg}" ;;
+      --output-dir=*) output_dir="${optarg}" ;;
+      *) echo "rpmbuild-collect: unknown option '${opt}'" >&2; exit 2 ;;
+   esac
+done
+: "${rpmbuild_dir:?--rpmbuild-dir is required}"
+: "${output_dir:?--output-dir is required}"
+
+find "${rpmbuild_dir}"/RPMS -type f -name 'bottlerocket-builder-group-*.rpm' -delete && \
+cp "${rpmbuild_dir}"/RPMS/*/*.rpm "${output_dir}"/ && \
+rm -f "${rpmbuild_dir}"/RPMS/*/*.rpm

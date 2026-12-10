@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+#
+# Archive a variant's kernel development sources and toolchain.
+#
+# Variants without external kmod development get a `.no-kmod-kit` marker
+# instead.
+#
+# Inputs:
+#   --build-dir=DIR    searched recursively for the kernel archive RPM
+#   --work-dir=DIR     scratch directory for the archive RPMs
+#   --output-dir=DIR   destination
+#   env EXTERNAL_KMOD_DEVELOPMENT   non-empty means enabled
+#   env PACKAGES       the variant's packages; the `kernel-*` one is used
+#   env ARCH, VERSION_ID, BUILD_ID
+#   plus the environment that `rpm2kmodkit` reads directly
+# Outputs:
+#   see `rpm2kmodkit`, or `<output-dir>/<VERSION_ID>-<BUILD_ID>/.no-kmod-kit`
+# Tools:
+#   rpm2kmodkit (sibling script)
+#   SDK: awk, find, cp, mkdir, touch; the toolchain in /toolchain
+
+for opt in "$@"; do
+   optarg="$(expr "${opt}" : '[^=]*=\(.*\)')"
+   case "${opt}" in
+      --build-dir=*) build_dir="${optarg}" ;;
+      --work-dir=*) work_dir="${optarg}" ;;
+      --output-dir=*) output_dir="${optarg}" ;;
+      *) echo "build-kmodkit: unknown option '${opt}'" >&2; exit 2 ;;
+   esac
+done
+: "${build_dir:?--build-dir is required}"
+: "${work_dir:?--work-dir is required}"
+: "${output_dir:?--output-dir is required}"
+
+mkdir -p "${work_dir}";
+if [[ -n "${EXTERNAL_KMOD_DEVELOPMENT}" ]]; then
+    # PACKAGES is split into one name per line on purpose.
+    # shellcheck disable=SC2086
+    KERNEL="$(printf "%s\n" ${PACKAGES} | awk '/^kernel-/{print $1}')" && \
+    find "${build_dir}"/ -type f \
+        -name "bottlerocket-${KERNEL}-archive-*.${ARCH}.rpm" \
+        -exec cp '{}' "${work_dir}/" ';' && \
+    "${0%/*}"/rpm2kmodkit \
+        --archive-dir="${work_dir}" \
+        --toolchain-dir=/toolchain \
+        --output-dir="${output_dir}";
+else
+    mkdir -p "${output_dir}/${VERSION_ID}-${BUILD_ID}" && \
+    touch "${output_dir}/${VERSION_ID}-${BUILD_ID}/.no-kmod-kit";
+fi

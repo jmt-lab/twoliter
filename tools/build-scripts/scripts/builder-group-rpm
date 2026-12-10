@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+#
+# Build the builder-group RPM, which other packages may BuildRequire.
+#
+# Run as the builder from its home.
+#
+# Inputs:
+#   --spec=PATH   the builder-group.spec asset
+#   env ARCH
+#   cwd           the builder's home, with `rpmbuild/SPECS`
+# Outputs:
+#   ./rpmbuild/RPMS/<arch>/bottlerocket-builder-group-*.rpm
+# Tools:
+#   SDK: cp, rpmbuild
+
+for opt in "$@"; do
+   optarg="$(expr "${opt}" : '[^=]*=\(.*\)')"
+   case "${opt}" in
+      --spec=*) spec="${optarg}" ;;
+      *) echo "builder-group-rpm: unknown option '${opt}'" >&2; exit 2 ;;
+   esac
+done
+: "${spec:?--spec is required}"
+
+cp "${spec}" rpmbuild/SPECS/builder-group.spec \
+&& rpmbuild -bb --clean \
+     --undefine _auto_set_build_flags \
+     --define "_target_cpu ${ARCH}" \
+     rpmbuild/SPECS/builder-group.spec

@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+#
+# Repack a variant's existing images into a different size or format.
+#
+# Maps the variant's image settings onto `eif2eif` flags for EIF variants and
+# onto `img2img` flags for every other format.
+#
+# Inputs:
+#   --input-dir=DIR       the images to repack
+#   --output-dir=DIR      the (empty) destination
+#   --ovf-template=PATH   the variant's OVF template (non-EIF only)
+#   env IMAGE_FORMAT      raw, qcow2, vmdk, uki, or eif
+#   env OS_IMAGE_SIZE_GIB, DATA_IMAGE_SIZE_GIB, OS_IMAGE_PUBLISH_SIZE_GIB,
+#       DATA_IMAGE_PUBLISH_SIZE_GIB, PARTITION_PLAN, GUEST_IMAGES
+#   env EROFS_ROOT_PARTITION, UEFI_SECURE_BOOT, IN_PLACE_UPDATES
+#                         image features; non-empty means enabled
+#   env STANDALONE_IMAGE  `yes` or `no` (default `no`)
+#   plus the environment that `img2img`/`eif2eif` read directly
+# Outputs:
+#   see `img2img` and `eif2eif`
+# Tools:
+#   img2img, eif2eif (sibling scripts)
+
+for opt in "$@"; do
+   optarg="$(expr "${opt}" : '[^=]*=\(.*\)')"
+   case "${opt}" in
+      --input-dir=*) input_dir="${optarg}" ;;
+      --output-dir=*) output_dir="${optarg}" ;;
+      --ovf-template=*) ovf_template="${optarg}" ;;
+      *) echo "repack-variant-image: unknown option '${opt}'" >&2; exit 2 ;;
+   esac
+done
+: "${input_dir:?--input-dir is required}"
+: "${output_dir:?--output-dir is required}"
+
+# The unquoted expansions below add a flag only when its feature is enabled.
+# shellcheck disable=SC2046,SC2086
+if [[ "${IMAGE_FORMAT}" == "eif" ]]; then
+  "${0%/*}"/eif2eif \
+    --input-dir="${input_dir}" \
+    --output-dir="${output_dir}" \
+    --os-image-size-gib="${OS_IMAGE_SIZE_GIB}" \
+    ${EROFS_ROOT_PARTITION:+--with-erofs-root-partition=yes} \
+    --with-standalone-image="${STANDALONE_IMAGE:-no}" ;
+else
+  "${0%/*}"/img2img \
+    --input-dir="${input_dir}" \
+    --output-dir="${output_dir}" \
+    --output-fmt="${IMAGE_FORMAT}" \
+    --os-image-size-gib="${OS_IMAGE_SIZE_GIB}" \
+    --data-image-size-gib="${DATA_IMAGE_SIZE_GIB}" \
+    --os-image-publish-size-gib="${OS_IMAGE_PUBLISH_SIZE_GIB}" \
+    --data-image-publish-size-gib="${DATA_IMAGE_PUBLISH_SIZE_GIB}" \
+    --partition-plan="${PARTITION_PLAN}" \
+    --ovf-template="${ovf_template:?--ovf-template is required}" \
+    ${EROFS_ROOT_PARTITION:+--with-erofs-root-partition=yes} \
+    ${UEFI_SECURE_BOOT:+--with-uefi-secure-boot=yes} \
+    ${IN_PLACE_UPDATES:+--with-in-place-updates=yes} \
+    $([ "${IMAGE_FORMAT}" = "uki" ] && echo "--with-uki-image=yes") \
+    --with-standalone-image="${STANDALONE_IMAGE:-no}" \
+    --guest-images="${GUEST_IMAGES}" ;
+fi

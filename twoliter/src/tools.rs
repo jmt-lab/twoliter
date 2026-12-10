@@ -170,6 +170,26 @@ async fn test_install_tools() {
     assert!(toolsdir.join("rpm2migrations").is_file());
     assert!(toolsdir.join("rpm2eif").is_file());
 
+    // Check that the scripts extracted from build.Dockerfile were copied.
+    for script in [
+        "build-kit",
+        "build-kmodkit",
+        "build-metadata-rpm",
+        "build-migrations",
+        "build-variant-image",
+        "builder-group-rpm",
+        "fetch-variant-rpms",
+        "repack-variant-image",
+        "rpm-local-repo",
+        "rpm-macros-and-bconds",
+        "rpmbuild-builddep",
+        "rpmbuild-collect",
+        "rpmbuild-package",
+        "rpmbuild-prepare",
+    ] {
+        assert!(toolsdir.join(script).is_file(), "{script} is missing");
+    }
+
     // Check that binaries were copied.
     assert!(toolsdir.join("advisory-checker").is_file());
     assert!(toolsdir.join("buildsys").is_file());

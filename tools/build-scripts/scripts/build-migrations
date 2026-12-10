@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+#
+# Archive a variant's datastore migrations.
+#
+# Variants without in-place updates get a `.no-migrations` marker instead.
+#
+# Inputs:
+#   --rpms-dir=DIR     built RPMs, searched two levels deep for
+#                      `bottlerocket-migrations-*.rpm`
+#   --work-dir=DIR     scratch directory for the migration RPMs
+#   --output-dir=DIR   destination
+#   env IN_PLACE_UPDATES   non-empty means enabled
+#   env VERSION_ID, BUILD_ID
+#   plus the environment that `rpm2migrations` reads directly
+# Outputs:
+#   see `rpm2migrations`, or `<output-dir>/<VERSION_ID>-<BUILD_ID>/.no-migrations`
+# Tools:
+#   rpm2migrations (sibling script)
+#   SDK: find, cp, mkdir, touch
+
+for opt in "$@"; do
+   optarg="$(expr "${opt}" : '[^=]*=\(.*\)')"
+   case "${opt}" in
+      --rpms-dir=*) rpms_dir="${optarg}" ;;
+      --work-dir=*) work_dir="${optarg}" ;;
+      --output-dir=*) output_dir="${optarg}" ;;
+      *) echo "build-migrations: unknown option '${opt}'" >&2; exit 2 ;;
+   esac
+done
+: "${rpms_dir:?--rpms-dir is required}"
+: "${work_dir:?--work-dir is required}"
+: "${output_dir:?--output-dir is required}"
+
+mkdir -p "${work_dir}";
+if [[ -n "${IN_PLACE_UPDATES}" ]]; then
+    find "${rpms_dir}"/ -maxdepth 2 -type f \
+        -name "bottlerocket-migrations-*.rpm" \
+        -not -iname '*debuginfo*' \
+        -exec cp '{}' "${work_dir}/" ';' && \
+    "${0%/*}"/rpm2migrations \
+        --package-dir="${work_dir}" \
+        --output-dir="${output_dir}";
+else
+    mkdir -p "${output_dir}/${VERSION_ID}-${BUILD_ID}" && \
+    touch "${output_dir}/${VERSION_ID}-${BUILD_ID}/.no-migrations";
+fi

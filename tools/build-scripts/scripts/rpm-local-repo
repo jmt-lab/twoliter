@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+#
+# Helpers for assembling a local RPM repository from built packages and kits.
+#
+# This file is sourced by `rpmbuild-builddep` and `fetch-variant-rpms`. It
+# defines functions only and performs no work when sourced.
+#
+# Inputs:
+#   env PACKAGE_DEPENDENCIES        space-separated package names whose RPMs
+#                                   are linked from `<rpms-dir>/<pkg>/`
+#   env KIT_DEPENDENCIES            space-separated local kit names
+#   env EXTERNAL_KIT_DEPENDENCIES   space-separated `<vendor>/<kit>` names
+#   env ARCH                        target architecture
+# Outputs:
+#   symlinks and repodata in the requested repo directory;
+#   the KIT_REPOS and EXTERNAL_KIT_REPOS arrays of dnf arguments
+# Tools:
+#   SDK: find, ln, createrepo_c, tr
+
+# Link the non-empty RPMs matching `<name-glob>` from `<rpms-dir>` and from each
+# `<rpms-dir>/<pkg>` in PACKAGE_DEPENDENCIES into `<dest>`.
+link_rpms() {
+    local rpms_dir="${1:?link_rpms: rpms-dir required}"
+    local name_glob="${2:?link_rpms: name-glob required}"
+    local dest="${3:?link_rpms: dest required}"
+    find "${rpms_dir}/" -mindepth 1 -maxdepth 1 -name "${name_glob}" -size +0c -print -exec \
+      ln -snft "${dest}" {} \+ && \
+    for pkg in ${PACKAGE_DEPENDENCIES} ; do
+      [ -d "${rpms_dir}/${pkg}" ] || continue ;
+      find "${rpms_dir}/${pkg}/" -mindepth 1 -maxdepth 1 -name "${name_glob}" -size +0c -print -exec \
+        ln -snft "${dest}" {} \+ ;
+    done
+}
+
+# Generate repodata for the RPMs in `<repo-dir>`, skipping debug packages.
+make_local_repo() {
+    local repo_dir="${1:?make_local_repo: repo-dir required}"
+    createrepo_c \
+      -o "${repo_dir}" \
+      -x '*-debuginfo-*.rpm' \
+      -x '*-debugsource-*.rpm' \
+      --no-database \
+      "${repo_dir}"
+}
+
+# Fill the global KIT_REPOS and EXTERNAL_KIT_REPOS arrays with the dnf
+# arguments that enable each kit dependency's repository.
+kit_repo_args() {
+    local kits_dir="${1:?kit_repo_args: kits-dir required}"
+    local external_kits_dir="${2:?kit_repo_args: external-kits-dir required}"
+    local kit REPO_NAME REPO_PATH
+    KIT_REPOS=() && \
+    for kit in ${KIT_DEPENDENCIES} ; do
+      KIT_REPOS+=("--repofrompath=${kit},${kits_dir}/${kit}/${ARCH}" --enablerepo "${kit}") ;
+    done && \
+    EXTERNAL_KIT_REPOS=() && \
+    for kit in ${EXTERNAL_KIT_DEPENDENCIES} ; do
+      REPO_NAME="$(tr -s '/' '-' <<< "${kit}")" && \
+      REPO_PATH="${external_kits_dir}/${kit}/${ARCH}" && \
+      EXTERNAL_KIT_REPOS+=("--repofrompath=${REPO_NAME},${REPO_PATH}" --enablerepo "${REPO_NAME}");
+    done
+}

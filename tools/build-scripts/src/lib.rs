@@ -61,6 +61,30 @@ script!(RPM2IMG, "scripts", "rpm2img", 0o755);
 script!(RPM2KIT, "scripts", "rpm2kit", 0o755);
 script!(RPM2KMODKIT, "scripts", "rpm2kmodkit", 0o755);
 script!(RPM2MIGRATIONS, "scripts", "rpm2migrations", 0o755);
+script!(BUILD_KIT, "scripts", "build-kit", 0o755);
+script!(BUILD_KMODKIT, "scripts", "build-kmodkit", 0o755);
+script!(BUILD_METADATA_RPM, "scripts", "build-metadata-rpm", 0o755);
+script!(BUILD_MIGRATIONS, "scripts", "build-migrations", 0o755);
+script!(BUILD_VARIANT_IMAGE, "scripts", "build-variant-image", 0o755);
+script!(BUILDER_GROUP_RPM, "scripts", "builder-group-rpm", 0o755);
+script!(FETCH_VARIANT_RPMS, "scripts", "fetch-variant-rpms", 0o755);
+script!(
+    REPACK_VARIANT_IMAGE,
+    "scripts",
+    "repack-variant-image",
+    0o755
+);
+script!(RPM_LOCAL_REPO, "scripts", "rpm-local-repo", 0o644);
+script!(
+    RPM_MACROS_AND_BCONDS,
+    "scripts",
+    "rpm-macros-and-bconds",
+    0o755
+);
+script!(RPMBUILD_BUILDDEP, "scripts", "rpmbuild-builddep", 0o755);
+script!(RPMBUILD_COLLECT, "scripts", "rpmbuild-collect", 0o755);
+script!(RPMBUILD_PACKAGE, "scripts", "rpmbuild-package", 0o755);
+script!(RPMBUILD_PREPARE, "scripts", "rpmbuild-prepare", 0o755);
 
 static ALL: &[Script] = &[
     BUILDER_GROUP_SPEC,
@@ -86,6 +110,20 @@ static ALL: &[Script] = &[
     RPM2KIT,
     RPM2KMODKIT,
     RPM2MIGRATIONS,
+    BUILD_KIT,
+    BUILD_KMODKIT,
+    BUILD_METADATA_RPM,
+    BUILD_MIGRATIONS,
+    BUILD_VARIANT_IMAGE,
+    BUILDER_GROUP_RPM,
+    FETCH_VARIANT_RPMS,
+    REPACK_VARIANT_IMAGE,
+    RPM_LOCAL_REPO,
+    RPM_MACROS_AND_BCONDS,
+    RPMBUILD_BUILDDEP,
+    RPMBUILD_COLLECT,
+    RPMBUILD_PACKAGE,
+    RPMBUILD_PREPARE,
 ];
 
 /// Every embedded script and asset, for bulk staging and fingerprinting.

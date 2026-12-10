@@ -7,8 +7,8 @@ output stays unchanged, through phases 0–4.
 
 - [x] `tools/build-scripts` crate. `git mv twoliter/embedded/*` into it, and make
       `embedded-bundle/build.rs` read from it ([04](04-build-scripts.md)).
-- [ ] Extract the substantive `build.Dockerfile` `RUN` bodies into scripts (`rpmbuild-package`,
-      `build-kit-repo`, ...).
+- [x] Extract the substantive `build.Dockerfile` `RUN` bodies into scripts (`rpmbuild-package`,
+      `fetch-variant-rpms`, ...).
 - [ ] Add `lib.rs` + `run()` to `ukisys`, `eif-builder`, `pcrsys`, `reprosys`, `pubsys`,
       `pubsys-setup`, `advisory-checker` ([03](03-multicall-tools.md)).
 - [ ] Extract `twoliter/src/project/` + `schema_version.rs` into `tools/twoliter-project`, with an

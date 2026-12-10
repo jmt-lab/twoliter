@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+#
+# Prepare an rpmbuild tree in the current directory for building one package.
+#
+# Copies the target-specific macros, appends the package spec to the SPECS
+# directory, and moves every other top-level file into SOURCES. The SDK's
+# platform macros set `%source_date_epoch_from_changelog 0`, which also drops
+# `%clamp_mtime_to_source_date_epoch` to 0 since the latter defaults to the
+# former. Re-enable the clamp so cpio mtimes track SOURCE_DATE_EPOCH rather
+# than the install wall-clock.
+#
+# Inputs:
+#   env ARCH      target architecture, e.g. x86_64
+#   env PACKAGE   package name; `./${PACKAGE}.spec` must exist
+#   cwd           the builder's home, containing `rpmbuild/{SPECS,SOURCES}`
+# Outputs:
+#   ./.rpmmacros, ./rpmbuild/SPECS/${PACKAGE}.spec, ./rpmbuild/SOURCES/*
+# Tools:
+#   SDK: cp, find, mv
+
+if [ "$#" -ne 0 ]; then
+   echo "usage: rpmbuild-prepare" >&2
+   exit 2
+fi
+
+cp "/usr/lib/rpm/platform/${ARCH}-bottlerocket/macros" .rpmmacros \
+   && echo '%clamp_mtime_to_source_date_epoch 1' >> .rpmmacros \
+   && cat "${PACKAGE}".spec >> rpmbuild/SPECS/"${PACKAGE}".spec \
+   && find . -maxdepth 1 -not -path '*/\.*' -type f -exec mv {} rpmbuild/SOURCES/ \;

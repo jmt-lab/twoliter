@@ -21,9 +21,18 @@ tools/build-scripts/
     rpm2eif eif2eif eif-sign-helper img2img
     rpm2kit rpm2kmodkit rpm2migrations
     docker-cargo docker-go ocihelper
+    # extracted from build.Dockerfile RUN bodies:
+    rpmbuild-prepare rpmbuild-builddep rpmbuild-package rpmbuild-collect   # `rpmbuild`
+    builder-group-rpm                                                      # `rpmbuild`
+    rpm-local-repo      # sourced: link_rpms, make_local_repo, kit_repo_args
+    build-kit                                                              # `kitbuild`
+    rpm-macros-and-bconds                                       # `rpm-macros-and-bconds`
+    build-metadata-rpm fetch-variant-rpms                                  # `repobuild`
+    build-variant-image                                                    # `imgbuild`
+    build-migrations                                                  # `migrationbuild`
+    build-kmodkit                                                       # `kmodkitbuild`
+    repack-variant-image                                                   # `imgrepack`
     tests/              # moved from twoliter/embedded/tests/; not shipped
-    rpmbuild-package    # NEW: extracted from build.Dockerfile `rpmbuild` stage
-    build-kit-repo      # NEW: extracted from build.Dockerfile `kitbuild`/`repobuild` stages
   assets/
     builder-group.spec metadata.spec
     waves/*.toml
@@ -64,10 +73,20 @@ macros and bconds, module-signing defines, repo creation. The PoC reimplemented 
 (`src/rpm/package.rs`). To keep a single source:
 
 1. Move each substantive `RUN` body into a script under `scripts/`: `rpmbuild-package`,
-   `build-kit-repo`, `rpm-macros-and-bconds`, and so on.
-2. `build.Dockerfile` keeps its `FROM`, `COPY`, mount, and `unplug`/`pipesys` scaffolding and
-   calls the script.
-3. The pint transforms call the same scripts with the same env vars.
+   `fetch-variant-rpms`, `rpm-macros-and-bconds`, and so on (the list above). Command chains
+   are copied verbatim, so the scripts do not add `set -u`/`pipefail`.
+2. `build.Dockerfile` keeps its `FROM`, `COPY`, mount, and twoliter-only scaffolding and calls
+   the script. The scaffolding is `pipesys link`, `rm -rf /output/*`, the `chown` to
+   `BUILDER_UID`, `rm /output /bypass`, the advisory-checker call, secret mounts, and the
+   `echo ${NOCACHE}` / `touch /tmp/.${NOCACHE}` that bust the cache key.
+3. Directories that differ between twoliter (`/bypass/build/...`) and pint are flags
+   (`--rpms-dir`, `--kits-dir`, `--external-kits-dir`, `--output-dir`, ...). Everything else
+   is the env vars the stage already has. twoliter runs rpmbuild under `unplug` by setting
+   `RPMBUILD_WRAPPER`; pint leaves it empty.
+4. The pint transforms call the same scripts with the same env vars.
+
+`scripts/tests/test_flag_mapping.sh` pins the argv that the image, kit, and rpmbuild scripts
+produce for representative environments.
 
 Exit criterion: twoliter build outputs are unchanged (verified with [11](11-testing.md)).
 

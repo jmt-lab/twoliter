@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+#
+# Build a variant's images from its RPMs.
+#
+# Maps the variant's image settings onto `rpm2eif` flags for EIF variants and
+# onto `rpm2img` flags for every other format.
+#
+# EIF variants produce a self-contained sidecar EIF plus a GPT disk image and
+# bare kernel. `rpm2eif` accepts the same feature flags as `rpm2img` and
+# validates each one -- most are hard-rejected for EIF (secure-boot, IPU,
+# encrypted-storage, xfs-data, non-erofs root) so that misconfiguration
+# surfaces at build time rather than being silently ignored.
+# `--os-image-size-gib` is honored: when set, the GPT disk image is padded to
+# that exact size (useful for downstream host-embedding steps).
+#
+# Inputs:
+#   --package-dir=DIR          the image's RPMs (see `fetch-variant-rpms`)
+#   --sbom-package-dir=DIR     the image's SBOM RPMs
+#   --output-dir=DIR           destination for the images
+#   --external-kits-dir=DIR    external kits, passed through for inventory
+#   --ovf-template=PATH        the variant's OVF template (non-EIF only)
+#   env IMAGE_FORMAT           raw, qcow2, vmdk, uki, or eif
+#   env OS_IMAGE_SIZE_GIB, DATA_IMAGE_SIZE_GIB, OS_IMAGE_PUBLISH_SIZE_GIB,
+#       DATA_IMAGE_PUBLISH_SIZE_GIB, PARTITION_PLAN, GUEST_IMAGES
+#   env XFS_DATA_PARTITION, EROFS_ROOT_PARTITION, UEFI_SECURE_BOOT,
+#       IN_PLACE_UPDATES, ENCRYPTED_STORAGE, EPHEMERAL_ENCRYPTION_KEYS
+#                              image features; non-empty means enabled
+#   env STANDALONE_IMAGE       `yes` or `no` (default `no`)
+#   env EIF_KERNEL_FORMAT      optional, EIF only
+#   plus the environment that `rpm2img`/`rpm2eif` read directly
+# Outputs:
+#   see `rpm2img` and `rpm2eif`
+# Tools:
+#   rpm2img, rpm2eif (sibling scripts)
+
+for opt in "$@"; do
+   optarg="$(expr "${opt}" : '[^=]*=\(.*\)')"
+   case "${opt}" in
+      --package-dir=*) package_dir="${optarg}" ;;
+      --sbom-package-dir=*) sbom_package_dir="${optarg}" ;;
+      --output-dir=*) output_dir="${optarg}" ;;
+      --external-kits-dir=*) external_kits_dir="${optarg}" ;;
+      --ovf-template=*) ovf_template="${optarg}" ;;
+      *) echo "build-variant-image: unknown option '${opt}'" >&2; exit 2 ;;
+   esac
+done
+: "${package_dir:?--package-dir is required}"
+: "${sbom_package_dir:?--sbom-package-dir is required}"
+: "${output_dir:?--output-dir is required}"
+: "${external_kits_dir:?--external-kits-dir is required}"
+
+# The unquoted expansions below add a flag only when its feature is enabled.
+# shellcheck disable=SC2046,SC2086
+if [ "${IMAGE_FORMAT}" = "eif" ]; then
+  "${0%/*}"/rpm2eif \
+    --package-dir="${package_dir}" \
+    --sbom-package-dir="${sbom_package_dir}" \
+    --output-dir="${output_dir}" \
+    --external-kits-path="${external_kits_dir}" \
+    --os-image-size-gib="${OS_IMAGE_SIZE_GIB}" \
+    ${XFS_DATA_PARTITION:+--with-xfs-data-partition=yes} \
+    ${EROFS_ROOT_PARTITION:+--with-erofs-root-partition=yes} \
+    ${UEFI_SECURE_BOOT:+--with-uefi-secure-boot=yes} \
+    ${IN_PLACE_UPDATES:+--with-in-place-updates=yes} \
+    ${ENCRYPTED_STORAGE:+--with-encrypted-storage=yes} \
+    ${EPHEMERAL_ENCRYPTION_KEYS:+--with-ephemeral-encryption-keys=yes} \
+    ${EIF_KERNEL_FORMAT:+--eif-kernel-format=${EIF_KERNEL_FORMAT}} \
+    --with-standalone-image="${STANDALONE_IMAGE:-no}" ;
+else
+  "${0%/*}"/rpm2img \
+    --package-dir="${package_dir}" \
+    --sbom-package-dir="${sbom_package_dir}" \
+    --output-dir="${output_dir}" \
+    --external-kits-path="${external_kits_dir}" \
+    --output-fmt="${IMAGE_FORMAT}" \
+    --os-image-size-gib="${OS_IMAGE_SIZE_GIB}" \
+    --data-image-size-gib="${DATA_IMAGE_SIZE_GIB}" \
+    --os-image-publish-size-gib="${OS_IMAGE_PUBLISH_SIZE_GIB}" \
+    --data-image-publish-size-gib="${DATA_IMAGE_PUBLISH_SIZE_GIB}" \
+    --partition-plan="${PARTITION_PLAN}" \
+    --ovf-template="${ovf_template:?--ovf-template is required}" \
+    --guest-images="${GUEST_IMAGES}" \
+    ${XFS_DATA_PARTITION:+--with-xfs-data-partition=yes} \
+    ${EROFS_ROOT_PARTITION:+--with-erofs-root-partition=yes} \
+    ${UEFI_SECURE_BOOT:+--with-uefi-secure-boot=yes} \
+    ${IN_PLACE_UPDATES:+--with-in-place-updates=yes} \
+    ${ENCRYPTED_STORAGE:+--with-encrypted-storage=yes} \
+    ${EPHEMERAL_ENCRYPTION_KEYS:+--with-ephemeral-encryption-keys=yes} \
+    $([ "${IMAGE_FORMAT}" = "uki" ] && echo "--with-uki-image=yes") \
+    --with-standalone-image="${STANDALONE_IMAGE:-no}" ;
+fi

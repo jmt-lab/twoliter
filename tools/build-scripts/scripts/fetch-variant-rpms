@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+#
+# Download every RPM that a variant image installs.
+#
+# Links the built RPMs and the variant's metadata RPM into a local repo, then
+# has dnf resolve the metadata, metadata-sbom, and variant packages against
+# that repo plus every kit dependency's repo. SBOM RPMs are split out into
+# their own directory. Run as root from root's home.
+#
+# Inputs:
+#   --rpms-dir=DIR            built RPMs, with per-package subdirectories
+#   --metadata-rpms-dir=DIR   the rpmbuild RPMS tree holding the metadata RPM
+#   --kits-dir=DIR            local kits, as `<kit>/<arch>/` repos
+#   --external-kits-dir=DIR   external kits, as `<vendor>/<kit>/<arch>/` repos
+#   --package-dir=DIR         destination for the image's RPMs
+#   --sbom-package-dir=DIR    destination for the SBOM RPMs
+#   env ARCH, PACKAGES, PACKAGE_DEPENDENCIES, KIT_DEPENDENCIES,
+#       EXTERNAL_KIT_DEPENDENCIES
+# Outputs:
+#   <package-dir>/*.rpm, <sbom-package-dir>/*.rpm, ./rpmbuild/RPMS repodata;
+#   appends `%_dbpath` to /etc/rpm/macros
+# Tools:
+#   SDK: find, ln, createrepo_c, dnf, mkdir, mv, tr
+#   rpm-local-repo (sourced)
+
+for opt in "$@"; do
+   optarg="$(expr "${opt}" : '[^=]*=\(.*\)')"
+   case "${opt}" in
+      --rpms-dir=*) rpms_dir="${optarg}" ;;
+      --metadata-rpms-dir=*) metadata_rpms_dir="${optarg}" ;;
+      --kits-dir=*) kits_dir="${optarg}" ;;
+      --external-kits-dir=*) external_kits_dir="${optarg}" ;;
+      --package-dir=*) package_dir="${optarg}" ;;
+      --sbom-package-dir=*) sbom_package_dir="${optarg}" ;;
+      *) echo "fetch-variant-rpms: unknown option '${opt}'" >&2; exit 2 ;;
+   esac
+done
+: "${rpms_dir:?--rpms-dir is required}"
+: "${metadata_rpms_dir:?--metadata-rpms-dir is required}"
+: "${kits_dir:?--kits-dir is required}"
+: "${external_kits_dir:?--external-kits-dir is required}"
+: "${package_dir:?--package-dir is required}"
+: "${sbom_package_dir:?--sbom-package-dir is required}"
+
+# shellcheck source=rpm-local-repo
+. "${0%/*}/rpm-local-repo"
+
+# Word splitting of the download-dir option and the package list is intended.
+# shellcheck disable=SC2046,SC2086
+mkdir -p ./rpmbuild/RPMS && \
+link_rpms "${rpms_dir}" "*.${ARCH}.rpm" ./rpmbuild/RPMS && \
+ln -snf "${metadata_rpms_dir}"/*/*.rpm ./rpmbuild/RPMS && \
+make_local_repo ./rpmbuild/RPMS && \
+echo '%_dbpath %{_sharedstatedir}/rpm' >> /etc/rpm/macros && \
+kit_repo_args "${kits_dir}" "${external_kits_dir}" && \
+echo "${EXTERNAL_KIT_REPOS[@]}" && \
+mkdir -p "${package_dir}" "${sbom_package_dir}" && \
+download_dir_opt=() && \
+if dnf install --help | grep -Fwq downloaddir; then download_dir_opt=(--downloaddir "${package_dir}"); fi && \
+dnf -y \
+  --disablerepo '*' \
+  --repofrompath repo,./rpmbuild/RPMS \
+  --enablerepo 'repo' \
+  "${KIT_REPOS[@]}" \
+  "${EXTERNAL_KIT_REPOS[@]}" \
+  --nogpgcheck \
+  --forcearch "${ARCH}" \
+  --setopt=cachedir="${package_dir}" \
+  install \
+    --downloadonly \
+    "${download_dir_opt[@]}" \
+    $(printf "bottlerocket-%s\n" metadata metadata-sbom ${PACKAGES}) && \
+find "${package_dir}" -mindepth 2 -type f -name '*-sbom-*.rpm' -exec mv -t "${sbom_package_dir}" {} + && \
+find "${package_dir}" -mindepth 2 -type f -name '*.rpm' -exec mv -t "${package_dir}" {} + && \
+find "${package_dir}" -mindepth 1 ! -name '*.rpm' -delete

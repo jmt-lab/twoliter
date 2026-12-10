@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+#
+# Generate the RPM macros and bconds that describe a variant.
+#
+# Inputs:
+#   env VARIANT, VARIANT_PLATFORM, VARIANT_RUNTIME, VARIANT_FAMILY
+#   env VARIANT_FLAVOR              optional
+#   env FIPS, NVIDIA_DUAL_BRANCH, UEFI_SECURE_BOOT, XFS_DATA_PARTITION,
+#       EROFS_ROOT_PARTITION, IN_PLACE_UPDATES, HOST_CONTAINERS,
+#       EXTERNAL_KMOD_DEVELOPMENT, ENCRYPTED_STORAGE,
+#       EPHEMERAL_ENCRYPTION_KEYS, STANDALONE_IMAGE
+#                                   image features; non-empty means enabled
+#   env IMAGE_FORMAT                `uki` enables the uki_image bcond
+#   cwd                             the builder's home
+# Outputs:
+#   ./generated.rpmmacros, ./generated.bconds
+# Tools:
+#   none beyond bash
+
+if [ "$#" -ne 0 ]; then
+   echo "usage: rpm-macros-and-bconds" >&2
+   exit 2
+fi
+
+# Kept verbatim from build.Dockerfile, so the output does not change.
+# shellcheck disable=SC2086,SC2028
+export RPM_MACROS="generated.rpmmacros" \
+&& export RPM_BCONDS="generated.bconds" \
+&& echo "%_cross_variant ${VARIANT}" > "${RPM_MACROS}" \
+&& echo "%_cross_variant_platform ${VARIANT_PLATFORM}" >> "${RPM_MACROS}" \
+&& echo "%_cross_variant_runtime ${VARIANT_RUNTIME}" >> "${RPM_MACROS}" \
+&& echo "%_cross_variant_family ${VARIANT_FAMILY}" >> "${RPM_MACROS}" \
+&& echo "%_cross_variant_flavor ${VARIANT_FLAVOR:-none}" >> "${RPM_MACROS}" \
+&& echo "%_topdir /home/builder/rpmbuild" >> "${RPM_MACROS}" \
+&& echo "%bcond_without $(V=${VARIANT_PLATFORM,,}; echo ${V//-/_})_platform" > "${RPM_BCONDS}" \
+&& echo "%bcond_without $(V=${VARIANT_RUNTIME,,}; echo ${V//-/_})_runtime" >> "${RPM_BCONDS}" \
+&& echo "%bcond_without $(V=${VARIANT_FAMILY,,}; echo ${V//-/_})_family" >> "${RPM_BCONDS}" \
+&& echo "%bcond_without $(V=${VARIANT_FLAVOR:-no}; V=${V,,}; echo ${V//-/_})_flavor" >> "${RPM_BCONDS}" \
+&& echo -e -n "${FIPS:+%bcond_without fips\n}" >> "${RPM_BCONDS}" \
+&& echo -e -n "${NVIDIA_DUAL_BRANCH:+%bcond_without nvidia_dual_branch\n}" >> "${RPM_BCONDS}" \
+&& echo -e -n "${UEFI_SECURE_BOOT:+%bcond_without uefi_secure_boot\n}" >> "${RPM_BCONDS}" \
+&& echo -e -n "${XFS_DATA_PARTITION:+%bcond_without xfs_data_partition\n}" >> "${RPM_BCONDS}" \
+&& echo -e -n "${EROFS_ROOT_PARTITION:+%bcond_without erofs_root_partition\n}" >> "${RPM_BCONDS}" \
+&& echo -e -n "${IN_PLACE_UPDATES:+%bcond_without in_place_updates\n}" >> "${RPM_BCONDS}" \
+&& echo -e -n "${HOST_CONTAINERS:+%bcond_without host_containers\n}" >> "${RPM_BCONDS}" \
+&& echo -e -n "${EXTERNAL_KMOD_DEVELOPMENT:+%bcond_without external_kmod_development\n}" >> "${RPM_BCONDS}" \
+&& echo -e -n "${ENCRYPTED_STORAGE:+%bcond_without encrypted_storage\n}" >> "${RPM_BCONDS}" \
+&& echo -e -n "${EPHEMERAL_ENCRYPTION_KEYS:+%bcond_without ephemeral_encryption_keys\n}" >> "${RPM_BCONDS}" \
+&& echo -e -n "${STANDALONE_IMAGE:+%bcond_without standalone_image\n}" >> "${RPM_BCONDS}" \
+&& echo -e -n "$([ "${IMAGE_FORMAT}" = "uki" ] && echo '%bcond_without uki_image\n')" >> "${RPM_BCONDS}"
