@@ -8,7 +8,7 @@ fn imghelper_path() -> PathBuf {
         .unwrap()
         .parent()
         .unwrap()
-        .join("twoliter/embedded/imghelper")
+        .join("tools/build-scripts/scripts/imghelper")
 }
 
 fn test_sanity_checks(sbom_arg: Option<&str>, expect_success: bool) {

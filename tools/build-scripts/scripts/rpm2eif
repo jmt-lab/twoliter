@@ -478,7 +478,7 @@ echo "=== Creating GPT disk image ==="
 # Partition layout math is delegated to `set_eif_partition_sizes` in
 # partyplanner so the geometry lives alongside the other on-disk layouts
 # and gets the same unit-test coverage in
-# `twoliter/embedded/tests/test_partyplanner.sh`. See the helper's
+# `tools/build-scripts/scripts/tests/test_partyplanner.sh`. See the helper's
 # docstring for the exact layout.
 #
 # The `target_mib` argument controls padding: if the variant set

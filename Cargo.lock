@@ -908,6 +908,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "build-scripts"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "buildsys"
 version = "0.1.0"
 dependencies = [
@@ -5241,6 +5249,7 @@ dependencies = [
 name = "twoliter-tool-embedded-bundle"
 version = "0.1.0"
 dependencies = [
+ "build-scripts",
  "bytes",
  "flate2",
  "tar",

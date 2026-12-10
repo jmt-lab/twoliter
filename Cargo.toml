@@ -5,6 +5,7 @@ members = [
     "tools/amispec",
     "tools/bootconfig",
     "tools/bottlerocket-variant",
+    "tools/build-scripts",
     "tools/error-utils",
     "tools/buildsys",
     "tools/buildsys-config",
@@ -64,6 +65,7 @@ advisory-checker = { version = "0.1", path = "tools/advisory-checker", artifact 
 amispec = { version = "0.1", path = "tools/amispec" }
 bootconfig = { version = "0.1", path = "tools/bootconfig" }
 bottlerocket-variant = { version = "0.1", path = "tools/bottlerocket-variant" }
+build-scripts = { version = "0.1", path = "tools/build-scripts" }
 buildsys = { version = "0.1", path = "tools/buildsys", lib = true, artifact = [ "bin:buildsys" ] }
 buildsys-config = { version = "0.1", path = "tools/buildsys-config" }
 eif-builder = { version = "0.1", path = "tools/eif-builder", artifact = [ "bin:eif-builder" ] }

@@ -1138,11 +1138,11 @@ pub struct BuildVariant {
 ///
 /// Mind the value convention, which matches `image-features.env`: the build
 /// scripts pass the format around as a `yes`/`no` shell variable (e.g.
-/// `--with-uki-image=yes`, `UKI_IMAGE="yes"` in `twoliter/embedded/rpm2img`),
+/// `--with-uki-image=yes`, `UKI_IMAGE="yes"` in `tools/build-scripts/scripts/rpm2img`),
 /// but the runtime file uses `true`/`false` so it is parseable by
 /// configuration loaders. The `yes`/`no` spelling must not leak into the
-/// runtime file. See `twoliter/embedded/rpm2img` and
-/// `twoliter/embedded/rpm2eif` for the writers.
+/// runtime file. See `tools/build-scripts/scripts/rpm2img` and
+/// `tools/build-scripts/scripts/rpm2eif` for the writers.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "lowercase")]
 pub enum ImageFormat {
@@ -1627,8 +1627,8 @@ impl TryFrom<String> for ImageFeature {
 /// loaders. `StandaloneImage` is the exception: since it is default-false
 /// and opt-in, its build-arg is `yes` so the Dockerfile can pipe the
 /// value directly to `--with-standalone-image=`. See
-/// `tools/buildsys/src/builder.rs`, `twoliter/embedded/build.Dockerfile`,
-/// and `twoliter/embedded/rpm2img` for the conversions between layers.
+/// `tools/buildsys/src/builder.rs`, `tools/build-scripts/legacy/build.Dockerfile`,
+/// and `tools/build-scripts/scripts/rpm2img` for the conversions between layers.
 ///
 /// The image *format* is not a feature and is not recorded here; it is written
 /// to a separate runtime file, `image-format.env`. See [`ImageFormat`].

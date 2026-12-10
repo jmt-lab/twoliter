@@ -12,7 +12,7 @@
 #     validation as seen by the higher-level build orchestrator.
 #
 # Run from the repo root:
-#   bash twoliter/embedded/tests/test_rpm2eif_args.sh
+#   bash tools/build-scripts/scripts/tests/test_rpm2eif_args.sh
 
 set -eu -o pipefail
 

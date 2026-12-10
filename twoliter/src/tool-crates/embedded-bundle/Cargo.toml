@@ -7,6 +7,7 @@ license = "MIT OR Apache-2.0"
 [dependencies]
 
 [build-dependencies]
+build-scripts.workspace = true
 bytes.workspace = true
 flate2.workspace = true
 tar.workspace = true

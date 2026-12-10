@@ -5,7 +5,7 @@
 # from `BUILD_ID_TIMESTAMP`, `VARIANT`, `ARCH`, and an `id_target` tag, and are the
 # foundation of reproducible filesystem creation.
 #
-# Run from the repo root via `bash twoliter/embedded/tests/test_deterministic_ids.sh`.
+# Run from the repo root via `bash tools/build-scripts/scripts/tests/test_deterministic_ids.sh`.
 
 set -eu -o pipefail
 

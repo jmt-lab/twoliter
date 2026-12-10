@@ -10,13 +10,16 @@ Prepare and package embedded tools in a tarball to be included with Twoliter.
 use bytes::BufMut;
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
 use std::time::SystemTime;
 use std::{env, fs};
 
 fn main() {
+    // The scripts are compiled into the `build-scripts` build dependency, so cargo reruns this
+    // script whenever they change.
+    println!("cargo:rerun-if-changed=build.rs");
     let paths = Paths::new();
-    println!("cargo:rerun-if-changed={}", paths.data_input_dir.display());
 
     let _ = fs::remove_dir_all(&paths.prep_dir);
     fs::create_dir_all(&paths.prep_dir).expect(&format!(
@@ -24,29 +27,11 @@ fn main() {
         paths.prep_dir.display()
     ));
 
-    paths.copy_file("Makefile.toml");
-    paths.copy_file("build.Dockerfile");
-    paths.copy_file("build.Dockerfile.dockerignore");
-    paths.copy_file("docker-cargo");
-    paths.copy_file("docker-go");
-    paths.copy_file("eif2eif");
-    paths.copy_file("eif-sign-helper");
-    paths.copy_file("guest-images-helper");
-    paths.copy_file("img2img");
-    paths.copy_file("imghelper");
-    paths.copy_file("partyplanner");
-    paths.copy_file("rpm2img");
-    paths.copy_file("rpm2kit");
-    paths.copy_file("rpm2kmodkit");
-    paths.copy_file("rpm2migrations");
-    paths.copy_file("rpm2eif");
-    paths.copy_file("metadata.spec");
-    paths.copy_file("builder-group.spec");
-    paths.copy_file("ocihelper");
-    paths.copy_file("waves/accelerated-waves.toml");
-    paths.copy_file("waves/default-waves.toml");
-    paths.copy_file("waves/ohno.toml");
-    paths.copy_file("waves/slow-roll.toml");
+    // Stage exactly the declared scripts and assets, so the tarball matches
+    // `build_scripts::FINGERPRINT` and never picks up untracked files.
+    for script in build_scripts::all() {
+        stage(&paths.prep_dir.join(script.name), script);
+    }
 
     // Create tarball in memory.
     println!("Starting tarball creation at {:?}", SystemTime::now());
@@ -74,9 +59,7 @@ fn main() {
 }
 
 struct Paths {
-    /// The directory where our scripts, Makefile.toml etc. are located.
-    data_input_dir: PathBuf,
-    /// The directory that we will copy everything to before creating a tarball.
+    /// The directory that we will write everything to before creating a tarball.
     prep_dir: PathBuf,
     /// The path to tools.tar.gz
     tar_gz: PathBuf,
@@ -86,46 +69,27 @@ impl Paths {
     fn new() -> Self {
         // This is the directory that cargo creates for us so that we can pass things from the build
         // script to the main compilation phase.
-        let cargo_manifest_dir = PathBuf::from(
-            env::var("CARGO_MANIFEST_DIR")
-                .expect("The cargo variable 'CARGO_MANIFEST_DIR' is missing"),
-        );
         let out_dir =
             PathBuf::from(env::var("OUT_DIR").expect("The cargo variable 'OUT_DIR' is missing"));
 
         Self {
-            data_input_dir: cargo_manifest_dir.join("embedded"),
             prep_dir: out_dir.join("tools"),
             tar_gz: out_dir.join("tools.tar.gz"),
         }
     }
-
-    /// Copy a file from the `data_input_dir` to the `prep_dir`.
-    fn copy_file(&self, filename: &str) {
-        copy_file_impl(
-            self.data_input_dir.join(filename),
-            self.prep_dir.join(filename),
-        );
-    }
 }
 
-// Copy a file and provide a useful error message if it fails.
-fn copy_file_impl<P1, P2>(source: P1, dest: P2)
-where
-    P1: AsRef<Path>,
-    P2: AsRef<Path>,
-{
-    let source = source.as_ref();
-    let dest = dest.as_ref();
+/// Write `script` to `dest` with its declared mode, creating parent directories as needed.
+fn stage(dest: &std::path::Path, script: &build_scripts::Script) {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).expect(&format!(
             "Unable to create destination directory '{}'",
             parent.display()
         ));
     }
-    fs::copy(source, dest).expect(&format!(
-        "Unable to copy `{}' to '{}'",
-        source.display(),
+    fs::write(dest, script.body).expect(&format!("Unable to write '{}'", dest.display()));
+    fs::set_permissions(dest, fs::Permissions::from_mode(script.mode)).expect(&format!(
+        "Unable to set permissions on '{}'",
         dest.display()
     ));
 }

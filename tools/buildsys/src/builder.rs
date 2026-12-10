@@ -112,7 +112,7 @@ static DOCKER_BUILD_MAX_ATTEMPTS: NonZeroU16 = nonzero!(10u16);
 
 // Build stages that must always run (no Docker cache reuse), because they produce non-deterministic
 // timestamps or rely on host state. Keep this list in sync with the stage names in
-// `twoliter/embedded/build.Dockerfile`.
+// `tools/build-scripts/legacy/build.Dockerfile`.
 const NO_CACHE_FILTER_STAGES: &str =
     "rpmbuild,kitbuild,repobuild,imgbuild,migrationbuild,kmodkitbuild,imgrepack";
 

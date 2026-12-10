@@ -6,7 +6,7 @@
 # tests in `tools/buildsys/src/manifest.rs`, which cover the high-level
 # feature validation but not the actual disk geometry that lives in bash.
 #
-# Run from the repo root via `bash twoliter/embedded/tests/test_partyplanner.sh`.
+# Run from the repo root via `bash tools/build-scripts/scripts/tests/test_partyplanner.sh`.
 
 set -eu -o pipefail
 

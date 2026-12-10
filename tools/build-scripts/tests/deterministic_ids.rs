@@ -1,14 +1,16 @@
+//! Runs `scripts/tests/test_deterministic_ids.sh` under `cargo test`.
+
 use std::path::PathBuf;
 use std::process::Command;
 
 #[test]
-fn eif_sign_helper_bash_tests() {
+fn deterministic_ids_bash_tests() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let script = manifest_dir.join("embedded/tests/test_eif_sign_helper.sh");
+    let script = manifest_dir.join("scripts/tests/test_deterministic_ids.sh");
 
     assert!(
         script.is_file(),
-        "test_eif_sign_helper.sh not found at {}",
+        "test_deterministic_ids.sh not found at {}",
         script.display(),
     );
 
@@ -20,14 +22,14 @@ fn eif_sign_helper_bash_tests() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
 
-    println!("--- test_eif_sign_helper.sh stdout ---\n{stdout}");
+    println!("--- test_deterministic_ids.sh stdout ---\n{stdout}");
     if !stderr.is_empty() {
-        println!("--- test_eif_sign_helper.sh stderr ---\n{stderr}");
+        println!("--- test_deterministic_ids.sh stderr ---\n{stderr}");
     }
 
     assert!(
         output.status.success(),
-        "test_eif_sign_helper.sh failed with status {:?}",
+        "test_deterministic_ids.sh failed with status {:?}",
         output.status,
     );
 }

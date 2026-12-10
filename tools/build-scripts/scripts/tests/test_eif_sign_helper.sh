@@ -13,7 +13,7 @@
 #                                         no Infra.toml passed to buildsys)
 #
 # Run from the repo root:
-#   bash twoliter/embedded/tests/test_eif_sign_helper.sh
+#   bash tools/build-scripts/scripts/tests/test_eif_sign_helper.sh
 #
 # Complements `test_rpm2eif_args.sh` (flag validation) and pins the exact
 # tuple that rpm2eif, eif2eif, and img2img all rely on.

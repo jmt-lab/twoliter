@@ -22,7 +22,7 @@
 #   - `test_rpm2eif_args.sh`: EIF flag validation.
 #
 # Run from the repo root:
-#   bash twoliter/embedded/tests/test_guest_images_helper.sh
+#   bash tools/build-scripts/scripts/tests/test_guest_images_helper.sh
 
 set -eu -o pipefail
 

@@ -1,6 +1,6 @@
 //! Integration test that runs the bash-side `partyplanner` test suite.
 //!
-//! The actual assertions live in `embedded/tests/test_partyplanner.sh`,
+//! The actual assertions live in `scripts/tests/test_partyplanner.sh`,
 //! which sources `partyplanner` as a library and exercises the
 //! `set_partition_sizes` helper across standard and stripped-down (standalone-image
 //! enabled) layouts. This
@@ -12,10 +12,8 @@ use std::process::Command;
 
 #[test]
 fn partyplanner_bash_tests() {
-    // The `embedded` directory is a symlink to `twoliter/embedded` at the
-    // crate root, so `CARGO_MANIFEST_DIR` reaches the script either way.
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let script = manifest_dir.join("embedded/tests/test_partyplanner.sh");
+    let script = manifest_dir.join("scripts/tests/test_partyplanner.sh");
 
     assert!(
         script.is_file(),

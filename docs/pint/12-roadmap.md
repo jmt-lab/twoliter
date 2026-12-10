@@ -5,7 +5,7 @@ output stays unchanged, through phases 0–4.
 
 ## Phase 0: groundwork (no user-visible change)
 
-- [ ] `tools/build-scripts` crate. `git mv twoliter/embedded/*` into it, and make
+- [x] `tools/build-scripts` crate. `git mv twoliter/embedded/*` into it, and make
       `embedded-bundle/build.rs` read from it ([04](04-build-scripts.md)).
 - [ ] Extract the substantive `build.Dockerfile` `RUN` bodies into scripts (`rpmbuild-package`,
       `build-kit-repo`, ...).

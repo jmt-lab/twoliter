@@ -9,7 +9,7 @@ fn helper_path() -> PathBuf {
         .unwrap()
         .parent()
         .unwrap()
-        .join("twoliter/embedded/guest-images-helper")
+        .join("tools/build-scripts/scripts/guest-images-helper")
 }
 
 /// Build a synthetic guest image directory mimicking the layout produced by a real variant

@@ -15,12 +15,13 @@ A data-only crate that is the single source of truth for every script and asset.
 ```
 tools/build-scripts/
   Cargo.toml
-  build.rs              # emits a file manifest + per-file sha256
+  build.rs              # computes FINGERPRINT over scripts/, assets/, legacy/
   scripts/              # moved from twoliter/embedded/ (git mv, history preserved)
     rpm2img imghelper partyplanner guest-images-helper
     rpm2eif eif2eif eif-sign-helper img2img
     rpm2kit rpm2kmodkit rpm2migrations
     docker-cargo docker-go ocihelper
+    tests/              # moved from twoliter/embedded/tests/; not shipped
     rpmbuild-package    # NEW: extracted from build.Dockerfile `rpmbuild` stage
     build-kit-repo      # NEW: extracted from build.Dockerfile `kitbuild`/`repobuild` stages
   assets/
@@ -28,7 +29,7 @@ tools/build-scripts/
     waves/*.toml
   legacy/               # twoliter-only, deleted at cutover
     build.Dockerfile build.Dockerfile.dockerignore Makefile.toml
-  tests/                # moved from twoliter/embedded/tests/
+  tests/                # Rust wrappers that run scripts/tests/*.sh under cargo test
   src/lib.rs
 ```
 
@@ -43,6 +44,10 @@ pub fn all() -> &'static [Script];
 /// sha256 of every file, computed in build.rs.
 pub const FINGERPRINT: &str;
 ```
+
+The bash test suites live in `scripts/tests/` rather than a `tests/` sibling of `scripts/`, so their
+`${SCRIPT_DIR}/../<script>` lookups work unchanged. `embedded-bundle/build.rs` skips that
+directory, and a unit test checks that `all()` matches the files on disk.
 
 ### Consumers
 

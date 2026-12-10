@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Tests `ext4_set_signed_dir_hash` in `imghelper`; skipped without e2fsprogs.
-# Run from the repo root via `bash twoliter/embedded/tests/test_ext4_dir_hash.sh`.
+# Run from the repo root via `bash tools/build-scripts/scripts/tests/test_ext4_dir_hash.sh`.
 
 set -eu -o pipefail
 

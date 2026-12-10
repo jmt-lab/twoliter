@@ -13,7 +13,7 @@
 #      single file's size, so it rises when a file is added to the image.
 #
 # Run from the repo root:
-#   bash twoliter/embedded/tests/test_fat_usage.sh
+#   bash tools/build-scripts/scripts/tests/test_fat_usage.sh
 
 set -eu -o pipefail
 
