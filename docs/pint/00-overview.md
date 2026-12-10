@@ -54,6 +54,7 @@ that work becomes production code without a big-bang rewrite.
 | [13-edo-host-mounts](13-edo-host-mounts.md) | edo feature spec: read-only host mounts for transforms |
 | [14-edo-secrets](14-edo-secrets.md) | edo feature spec: secrets for transforms |
 | [15-edo-lock-store](15-edo-lock-store.md) | edo feature spec: pluggable lock store and lock modes |
+| [16-rebasing](16-rebasing.md) | Rebasing the pint branch onto upstream `develop` and resolving conflicts |
 
 ## Architecture at a glance
 
