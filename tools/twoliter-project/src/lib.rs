@@ -778,6 +778,35 @@ mod test {
         );
     }
 
+    async fn load_error_for(content: &str) -> String {
+        let tempdir = TempDir::new().unwrap();
+        let path = tempdir.path().join("Twoliter.toml");
+        fs::write(&path, content).await.unwrap();
+        let err = Project::load(&path).await.err().unwrap();
+        format!("{err:#}")
+    }
+
+    /// A schema-version 3 project is pointed at pint.
+    #[tokio::test]
+    async fn load_schema_version_3_suggests_pint() {
+        let err = load_error_for("schema-version = 3\nrelease-version = \"1.0.0\"\n").await;
+        assert!(
+            err.contains("build it with `pint`"),
+            "unexpected error: {err}"
+        );
+    }
+
+    /// Other unsupported versions keep the generic error.
+    #[tokio::test]
+    async fn load_schema_version_99_is_unknown() {
+        let err = load_error_for("schema-version = 99\nrelease-version = \"1.0.0\"\n").await;
+        assert!(
+            err.contains("Unknown schema version"),
+            "unexpected error: {err}"
+        );
+        assert!(!err.contains("pint"), "unexpected error: {err}");
+    }
+
     /// Ensure the `find_and_load` function searches upward until it finds `Twoliter.toml`.
     #[tokio::test]
     async fn find_and_deserialize_twoliter_1_toml() {

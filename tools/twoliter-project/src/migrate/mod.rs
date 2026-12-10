@@ -8,7 +8,9 @@ use crate::{
     migrate::{
         implementations::V1ToV2Migrator,
         migrator::MigrationRegistry,
-        parser::{detect_schema_version, parse_project_toml, UnvalidatedProject},
+        parser::{
+            detect_schema_version, ensure_not_pint_project, parse_project_toml, UnvalidatedProject,
+        },
     },
 };
 use anyhow::{anyhow, Context, Result};
@@ -47,6 +49,7 @@ fn migrate_project_content_with_registry(
     // Detect the current schema version
     let current_version =
         detect_schema_version(content).context("Failed to detect schema version")?;
+    ensure_not_pint_project(current_version)?;
 
     // If already at the latest version, just parse and return
     if current_version == SUPPORTED_TWOLITER_LOCK_SCHEMA_VERSION {

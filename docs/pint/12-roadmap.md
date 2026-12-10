@@ -13,7 +13,7 @@ output stays unchanged, through phases 0–4.
       `pubsys-setup`, `advisory-checker` ([03](03-multicall-tools.md)).
 - [x] Extract `twoliter/src/project/` + `schema_version.rs` into `tools/twoliter-project`, with an
       `ImageResolver` trait ([06](06-legacy-loader.md#step-0-extract-toolstwoliter-project)).
-- [ ] Make twoliter reject `schema-version = 3` with a "use pint" message.
+- [x] Make twoliter reject `schema-version = 3` with a "use pint" message.
 - [ ] Expose buildsys input-set and lookaside-URL logic as library functions.
 
 **Exit:** twoliter integration tests pass, and twoliter output for `tests/projects/local-kit` is

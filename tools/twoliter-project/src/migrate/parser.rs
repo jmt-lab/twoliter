@@ -66,9 +66,22 @@ static SCHEMA_VERSION_PARSERS: LazyLock<ProjectParserMap> = LazyLock::new(|| {
     }
 });
 
+/// The first schema version that only pint can build.
+const PINT_SCHEMA_VERSION: u32 = 3;
+
+/// Fails with a hint to use pint for projects that twoliter cannot build.
+pub(crate) fn ensure_not_pint_project(version: u32) -> Result<()> {
+    anyhow::ensure!(
+        version != PINT_SCHEMA_VERSION,
+        "this project uses schema-version {PINT_SCHEMA_VERSION}; build it with `pint`"
+    );
+    Ok(())
+}
+
 /// Parses a TOML string into the appropriate project type based on schema version
 pub fn parse_project_toml(content: &str) -> Result<Box<dyn Any>> {
     let version = detect_schema_version(content).unwrap_or(0);
+    ensure_not_pint_project(version)?;
 
     if let Some(parser) = SCHEMA_VERSION_PARSERS.get(&version) {
         parser(content)
