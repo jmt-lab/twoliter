@@ -13,11 +13,11 @@ It implements a two-tier approach to retrieval: files are first pulled from the
 pub(crate) mod error;
 use error::Result;
 
-use buildsys::manifest;
+use buildsys::{lookaside, manifest};
 use filetime::{set_file_mtime, FileTime};
 use reqwest::header::{HeaderMap, HeaderValue, USER_AGENT};
 use sha2::{Digest, Sha512};
-use snafu::{ensure, OptionExt, ResultExt};
+use snafu::{ensure, ResultExt};
 use std::fs::{self, File};
 use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
@@ -51,12 +51,8 @@ impl LookasideCache {
     /// Fetch files stored out-of-tree and ensure they match the stored hash.
     pub(crate) fn fetch(&self, files: &[manifest::ExternalFile], mtime: FileTime) -> Result<()> {
         for f in files {
-            let url_file_name = Self::extract_file_name(&f.url)?;
-            let path = &f.path.as_ref().unwrap_or(&url_file_name);
-            ensure!(
-                path.components().count() == 1,
-                error::ExternalFileNameSnafu { path }
-            );
+            let url_file_name = lookaside::url_file_name(&f.url).context(error::LookasideSnafu)?;
+            let path = &lookaside::external_file_name(f).context(error::LookasideSnafu)?;
 
             let hash = &f.sha512;
             if path.is_file() {
@@ -73,16 +69,9 @@ impl LookasideCache {
             let tmp = PathBuf::from(format!(".{name}"));
 
             // first check the lookaside cache
-            let mut url = self.lookaside_cache.clone();
-            url.path_segments_mut()
-                .map_err(|_| {
-                    error::UrlPathSegmentsSnafu {
-                        url: self.lookaside_cache.clone(),
-                    }
-                    .build()
-                })?
-                .extend([name, hash, name]);
-            let url = url.to_string();
+            let url = lookaside::lookaside_url(&self.lookaside_cache, name, hash)
+                .context(error::LookasideSnafu)?
+                .to_string();
             match self.fetch_file(&url, &tmp, hash) {
                 Ok(_) => {
                     fs::rename(&tmp, path)
@@ -152,16 +141,6 @@ impl LookasideCache {
                 Err(e)
             }
         }
-    }
-
-    fn extract_file_name(url: &str) -> Result<PathBuf> {
-        let parsed = reqwest::Url::parse(url).context(error::ExternalFileUrlSnafu { url })?;
-        let name = parsed
-            .path_segments()
-            .context(error::ExternalFileNameSnafu { path: url })?
-            .next_back()
-            .context(error::ExternalFileNameSnafu { path: url })?;
-        Ok(name.into())
     }
 
     /// Reads a file from disk and compares it to the expected SHA-512 hash.

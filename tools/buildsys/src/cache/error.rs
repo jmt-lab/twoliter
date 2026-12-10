@@ -6,14 +6,8 @@ use std::path::PathBuf;
 #[snafu(visibility(pub(super)))]
 #[allow(clippy::enum_variant_names)]
 pub(crate) enum Error {
-    #[snafu(display("Bad file name '{}'", path.display()))]
-    ExternalFileName { path: PathBuf },
-
-    #[snafu(display("Bad file url '{}': {}", url, source))]
-    ExternalFileUrl {
-        url: String,
-        source: url::ParseError,
-    },
+    #[snafu(display("{source}"))]
+    Lookaside { source: buildsys::lookaside::Error },
 
     #[snafu(display("Failed to request '{}': {}", url, source))]
     ExternalFileRequest { url: String, source: reqwest::Error },
@@ -47,9 +41,6 @@ pub(crate) enum Error {
 
     #[snafu(display("Failed to set modification time for file '{}': {}", path.display(), source))]
     SetMtime { path: PathBuf, source: io::Error },
-
-    #[snafu(display("Failed to get path segments from URL '{}'", url))]
-    UrlPathSegments { url: String },
 }
 
 pub(super) type Result<T> = std::result::Result<T, Error>;

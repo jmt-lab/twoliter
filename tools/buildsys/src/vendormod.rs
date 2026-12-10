@@ -8,7 +8,7 @@ from upstream tar archives. Language-specific behavior is controlled via
 
 pub(crate) mod error;
 
-use buildsys::manifest;
+use buildsys::{inputs, manifest};
 use duct::cmd;
 use error::Result;
 use filetime::{set_file_mtime, FileTime};
@@ -148,17 +148,8 @@ impl VendorMod {
             .as_ref()
             .unwrap_or(&default_empty_path);
 
-        // Use a default "bundled-{name-of-file}" if no output path was provided.
-        let default_output_path =
-            PathBuf::from(format!("bundled-{}", local_file_name.to_string_lossy()));
-        let output_path_arg = external_file
-            .bundle_output_path
-            .as_ref()
-            .unwrap_or(&default_output_path);
-        println!(
-            "cargo:rerun-if-changed={}",
-            output_path_arg.to_string_lossy()
-        );
+        // buildsys watches this through `inputs::package_inputs`.
+        let output_path_arg = &inputs::bundle_output_path(external_file, local_file_name);
 
         // Create and/or write the temporary script file to the package directory
         // using the script template string and placeholder variables.

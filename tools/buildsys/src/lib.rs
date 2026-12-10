@@ -1,3 +1,5 @@
+pub mod inputs;
+pub mod lookaside;
 pub mod manifest;
 
 /// The thing that buildsys is being asked to build.

@@ -8,34 +8,63 @@ publish = false
 # Don't rebuild crate just because of changes to README.
 exclude = ["README.md"]
 
+[features]
+default = ["cli"]
+# Dependencies of the `buildsys` binary. The library (manifest parsing, input sets, and lookaside
+# naming) builds without them.
+cli = [
+    "dep:clap",
+    "dep:duct",
+    "dep:filetime",
+    "dep:hex",
+    "dep:lazy_static",
+    "dep:libc",
+    "dep:nix",
+    "dep:nonzero_ext",
+    "dep:pipesys",
+    "dep:pubsys-config",
+    "dep:rand",
+    "dep:regex",
+    "dep:reqwest",
+    "dep:semver",
+    "dep:sha2",
+    "dep:signal-hook",
+    "dep:tokio",
+]
+
+[[bin]]
+name = "buildsys"
+path = "src/main.rs"
+required-features = ["cli"]
+
 [dependencies]
 bottlerocket-variant.workspace = true
 buildsys-config.workspace = true
-clap = { workspace = true, features = ["derive", "env"] }
-duct.workspace = true
-filetime.workspace = true
+clap = { workspace = true, optional = true, features = ["derive", "env"] }
+duct = { workspace = true, optional = true }
+filetime = { workspace = true, optional = true }
 guppy.workspace = true
-hex.workspace = true
-lazy_static.workspace = true
-libc.workspace = true
-nix = { workspace = true, features = ["fs", "signal", "user"] }
-pipesys.workspace = true
-pubsys-config.workspace = true
-rand = { workspace = true, features = ["std", "std_rng", "thread_rng"] }
-regex.workspace = true
-reqwest = { workspace = true, features = ["blocking", "rustls"] }
-semver.workspace = true
+hex = { workspace = true, optional = true }
+lazy_static = { workspace = true, optional = true }
+libc = { workspace = true, optional = true }
+nix = { workspace = true, optional = true, features = ["fs", "signal", "user"] }
+pipesys = { workspace = true, optional = true }
+pubsys-config = { workspace = true, optional = true }
+rand = { workspace = true, optional = true, features = ["std", "std_rng", "thread_rng"] }
+regex = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true, features = ["blocking", "rustls"] }
+semver = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_plain.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
-signal-hook.workspace = true
+sha2 = { workspace = true, optional = true }
+signal-hook = { workspace = true, optional = true }
 snafu.workspace = true
-tokio = { workspace = true, features = ["fs", "macros", "rt-multi-thread"] }
+tokio = { workspace = true, optional = true, features = ["fs", "macros", "rt-multi-thread"] }
 toml.workspace = true
 url = { workspace = true, features = ["serde"] }
 walkdir.workspace = true
-nonzero_ext.workspace = true
+nonzero_ext = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

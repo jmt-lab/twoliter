@@ -12,10 +12,8 @@ mod args;
 mod builder;
 mod cache;
 mod gomod;
-mod project;
 mod rustmod;
 mod signing_key;
-mod spec;
 mod vendormod;
 
 use crate::args::{
@@ -23,20 +21,18 @@ use crate::args::{
     VariantImageFormatArgs,
 };
 use crate::builder::DockerBuild;
+use buildsys::{inputs, BuildType};
 use buildsys::manifest::{
     resolved_image_layout, validate_image_features, BundleModule, ImageFeature, ImageFormat,
     Manifest, ManifestInfo, SupportedArch,
 };
-use buildsys_config::EXTERNAL_KIT_METADATA;
 use cache::LookasideCache;
 use clap::Parser;
 use filetime::FileTime;
 use gomod::GoMod;
-use project::ProjectInfo;
 use rustmod::RustMod;
 use snafu::{ensure, ResultExt};
-use spec::SpecInfo;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process;
 
 mod error {
@@ -53,7 +49,7 @@ mod error {
         ImageFeatures { source: buildsys::manifest::Error },
 
         #[snafu(display("{source}"))]
-        SpecParse { source: super::spec::error::Error },
+        Inputs { source: buildsys::inputs::Error },
 
         #[snafu(display("{source}"))]
         SigningKey {
@@ -75,11 +71,6 @@ mod error {
         #[snafu(display("{source}"))]
         RustMod {
             source: super::rustmod::error::Error,
-        },
-
-        #[snafu(display("{source}"))]
-        ProjectCrawl {
-            source: super::project::error::Error,
         },
 
         #[snafu(display("{source}"))]
@@ -138,7 +129,7 @@ fn run(args: Buildsys) -> Result<()> {
             process::exit(code)
         }
         command => {
-            args::rerun_for_envs(command.build_type());
+            rerun_if_env_changed(inputs::env_inputs(command.build_type()));
             match command {
                 Command::BuildPackage(args) => build_package(*args),
                 Command::BuildKit(args) => build_kit(*args),
@@ -152,25 +143,30 @@ fn run(args: Buildsys) -> Result<()> {
     }
 }
 
+/// Prints a `cargo:rerun-if-env-changed` directive for each variable.
+fn rerun_if_env_changed(vars: impl IntoIterator<Item = &'static str>) {
+    for var in vars {
+        println!("cargo:rerun-if-env-changed={var}");
+    }
+}
+
+/// Prints a `cargo:rerun-if-changed` directive for each path.
+fn rerun_if_changed<'a>(paths: impl IntoIterator<Item = &'a Path>) {
+    for path in paths {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+}
+
 fn build_package(args: BuildPackageArgs) -> Result<()> {
-    let manifest_file = "Cargo.toml";
-    let manifest_path = args.common.cargo_manifest_dir.join(manifest_file);
-    println!("cargo:rerun-if-changed={manifest_file}");
-    println!(
-        "cargo:rerun-if-changed={}",
-        args.common.root_dir.join(EXTERNAL_KIT_METADATA).display()
-    );
+    let common = inputs::common_inputs(&args.common.root_dir, BuildType::Package);
+    let manifest_path = args.common.cargo_manifest_dir.join(&common.manifest);
+    rerun_if_changed(common.files());
 
     let manifest = Manifest::new(&manifest_path, &args.common.cargo_metadata_path)
         .context(error::ManifestParseSnafu)?;
 
     // Check for a deprecated key and error if it is detected.
     ensure_package_is_not_variant_sensitive(&manifest, &manifest_path)?;
-
-    // Every key gets a new path, so this reruns the build whenever the key changes.
-    if manifest.info().module_signing() {
-        println!("cargo:rerun-if-env-changed=BUILDSYS_MODULE_SIGNING_KEY");
-    }
 
     if let Some(files) = manifest.info().external_files() {
         // We need the modification time for any external files or bundled modules to be no later
@@ -219,32 +215,17 @@ fn build_package(args: BuildPackageArgs) -> Result<()> {
         }
     }
 
-    if let Some(groups) = manifest.info().source_groups() {
-        let dirs = groups
-            .iter()
-            .map(|d| args.sources_dir.join(d))
-            .collect::<Vec<_>>();
-        let info = ProjectInfo::crawl(&dirs).context(error::ProjectCrawlSnafu)?;
-        for f in info.files {
-            println!("cargo:rerun-if-changed={}", f.display());
-        }
-    }
-
-    // Package developer can override name of package if desired, e.g. to name package with
-    // characters invalid in Cargo crate names
-    let package = manifest.info().package_name();
-    let spec = format!("{package}.spec");
-    println!("cargo:rerun-if-changed={spec}");
-
-    let info = SpecInfo::new(PathBuf::from(&spec)).context(error::SpecParseSnafu)?;
-
-    for f in info.sources {
-        println!("cargo:rerun-if-changed={}", f.display());
-    }
-
-    for f in info.patches {
-        println!("cargo:rerun-if-changed={}", f.display());
-    }
+    // The spec or a source group file may be an external file, so this must follow the fetch.
+    let inputs = inputs::package_inputs(
+        &manifest,
+        &args.common.cargo_manifest_dir,
+        &args.common.root_dir,
+        &args.sources_dir,
+    )
+    .context(error::InputsSnafu)?;
+    // `common` was reported before the manifest was parsed.
+    rerun_if_env_changed(inputs.env().skip(common.env.len()));
+    rerun_if_changed(inputs.files().skip(common.files().count()));
 
     if args.common.cicd_hack {
         return Ok(());
@@ -257,15 +238,11 @@ fn build_package(args: BuildPackageArgs) -> Result<()> {
 }
 
 fn build_kit(args: BuildKitArgs) -> Result<()> {
-    let manifest_file = "Cargo.toml";
-    println!("cargo:rerun-if-changed={manifest_file}");
-    println!(
-        "cargo:rerun-if-changed={}",
-        args.common.root_dir.join(EXTERNAL_KIT_METADATA).display()
-    );
+    let inputs = inputs::kit_inputs(&args.common.root_dir);
+    rerun_if_changed(inputs.files());
 
     let manifest = Manifest::new(
-        args.common.cargo_manifest_dir.join(manifest_file),
+        args.common.cargo_manifest_dir.join(&inputs.manifest),
         &args.common.cargo_metadata_path,
     )
     .context(error::ManifestParseSnafu)?;
@@ -281,15 +258,11 @@ fn build_kit(args: BuildKitArgs) -> Result<()> {
 }
 
 fn build_variant(args: BuildVariantArgs) -> Result<()> {
-    let manifest_file = "Cargo.toml";
-    println!("cargo:rerun-if-changed={manifest_file}");
-    println!(
-        "cargo:rerun-if-changed={}",
-        args.common.root_dir.join(EXTERNAL_KIT_METADATA).display()
-    );
+    let common = inputs::common_inputs(&args.common.root_dir, BuildType::Variant);
+    rerun_if_changed(common.files());
 
     let manifest = Manifest::new(
-        args.common.cargo_manifest_dir.join(manifest_file),
+        args.common.cargo_manifest_dir.join(&common.manifest),
         &args.common.cargo_metadata_path,
     )
     .context(error::ManifestParseSnafu)?;
@@ -299,17 +272,16 @@ fn build_variant(args: BuildVariantArgs) -> Result<()> {
 
     // Resolve declared guest-images and emit a rerun-if-changed for each guest's image
     // directory, so rebuilding a guest variant triggers a rebuild of this host variant.
-    let guest_images = manifest
-        .guest_image_variant_deps()
-        .context(error::ManifestParseSnafu)?;
-    let arch = args.common.arch.to_string();
-    for (guest, _install_path) in &guest_images {
-        let guest_image_dir = args
-            .image_dir
-            .join(format!("{arch}-{guest}"))
-            .join(&args.common.version_full);
-        println!("cargo:rerun-if-changed={}", guest_image_dir.display());
-    }
+    let inputs = inputs::variant_inputs(
+        &manifest,
+        &args.common.root_dir,
+        &args.common.arch.to_string(),
+        &args.common.version_full,
+        &args.image_dir,
+    )
+    .context(error::InputsSnafu)?;
+    rerun_if_changed(inputs.guest_image_dirs.iter().map(|d| d.as_path()));
+    let guest_images = inputs.guest_images;
 
     if args.common.cicd_hack {
         return Ok(());
