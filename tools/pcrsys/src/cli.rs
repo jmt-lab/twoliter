@@ -1,0 +1,157 @@
+//! The `pcrsys` command line.
+//!
+//! Predicts TPM Platform Configuration Register (PCR) values based on
+//! boot components, EFI variables, and GPT partition tables.
+
+use clap::{Parser, Subcommand};
+use coldsnap::SnapshotDownloader;
+use snafu::prelude::*;
+use std::ffi::OsString;
+use std::fs;
+use std::path::PathBuf;
+use std::process::{ExitCode, Termination};
+
+use crate::aws::build_client_config;
+use crate::error::Result;
+use crate::image::DiskImage;
+use crate::platform::Platform;
+use crate::predict::PcrPredictions;
+use crate::{aws, efi};
+
+/// Command-line arguments for pcrsys.
+#[derive(Parser)]
+#[command(version, about = "Predict TPM PCR values for Bottlerocket")]
+struct Args {
+    #[command(subcommand)]
+    command: Command,
+}
+
+/// Subcommands for PCR prediction from different sources.
+#[derive(Subcommand)]
+enum Command {
+    /// Predict PCRs from a local disk image
+    Disk {
+        /// Path to disk image containing GPT, ESP, and boot partitions
+        #[arg(long)]
+        image: PathBuf,
+
+        /// Path to efi-vars.json containing Secure Boot variables
+        #[arg(long)]
+        efi_vars: PathBuf,
+
+        /// Target platform (aws, vmware, metal)
+        #[arg(long, value_enum, default_value_t = Platform::Aws)]
+        platform: Platform,
+    },
+
+    /// Predict PCRs from an AWS AMI
+    Ami {
+        /// AMI ID (e.g., ami-0123456789abcdef0)
+        #[arg(long)]
+        ami_id: String,
+
+        /// AWS region to use
+        #[arg(long)]
+        region: Option<String>,
+
+        /// AWS profile to use
+        #[arg(long)]
+        profile: Option<String>,
+    },
+}
+
+/// Runs pcrsys with the given command line (including the program name).
+///
+/// Errors are printed to stderr as `Error: <report>` and give exit code 1; clap handles `--help`
+/// and usage errors itself. This builds a multi-threaded tokio runtime, so it must not be called
+/// from within a runtime.
+pub fn run<I, T>(args: I) -> ExitCode
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let args = Args::try_parse_from(args).unwrap_or_else(|e| e.exit());
+    // Like `#[tokio::main]`, the runtime is dropped before the error is reported.
+    let result = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("Failed building the Runtime")
+        .block_on(run_args(args));
+    snafu::Report::from(result).report()
+}
+
+async fn run_args(args: Args) -> Result<()> {
+    match &args.command {
+        Command::Disk {
+            image,
+            efi_vars,
+            platform,
+        } => run_disk(image, efi_vars, *platform),
+        Command::Ami {
+            ami_id,
+            region,
+            profile,
+        } => run_ami(ami_id, region.as_ref(), profile.as_ref()).await,
+    }
+}
+
+/// Run PCR prediction from a local disk image file.
+fn run_disk(image: &PathBuf, efi_vars_path: &PathBuf, platform: Platform) -> Result<()> {
+    let efi_vars_json = fs::read_to_string(efi_vars_path).whatever_context(format!(
+        "failed to read efi-vars: {}",
+        efi_vars_path.display()
+    ))?;
+
+    let mut disk = fs::File::open(image)
+        .whatever_context(format!("failed to open disk image: {}", image.display()))?;
+
+    let efi_vars: efi::EfiVars =
+        serde_json::from_str(&efi_vars_json).whatever_context("failed to parse efi-vars.json")?;
+
+    let predictions = predict_pcrs(&efi_vars, &mut disk, platform)?;
+    let json = serde_json::to_string_pretty(&predictions)
+        .whatever_context("failed to serialize predictions")?;
+    println!("{json}");
+
+    Ok(())
+}
+
+/// Run PCR prediction from an AWS AMI by downloading its snapshot.
+async fn run_ami(ami_id: &str, region: Option<&String>, profile: Option<&String>) -> Result<()> {
+    let config = build_client_config(region, profile).await;
+
+    let ec2_client = aws_sdk_ec2::Client::new(&config);
+    let ebs_client = aws_sdk_ebs::Client::new(&config);
+
+    let efi_vars = aws::ami::get_uefi_data(&ec2_client, ami_id).await?;
+
+    let snapshot_id = aws::ami::get_root_snapshot_id(&ec2_client, ami_id).await?;
+
+    let temp_file =
+        tempfile::NamedTempFile::new().whatever_context("failed to create temp file")?;
+
+    let downloader = SnapshotDownloader::new(ebs_client);
+    downloader
+        .download_to_file(&snapshot_id, temp_file.path(), None, None, None)
+        .await
+        .whatever_context("failed to download snapshot")?;
+
+    let mut disk =
+        fs::File::open(temp_file.path()).whatever_context("failed to open downloaded snapshot")?;
+
+    let predictions = predict_pcrs(&efi_vars, &mut disk, Platform::Aws)?;
+    let json = serde_json::to_string_pretty(&predictions)
+        .whatever_context("failed to serialize predictions")?;
+    println!("{json}");
+
+    Ok(())
+}
+
+/// Run PCR prediction using EFI variables and a disk image file.
+fn predict_pcrs(
+    efi_vars: &efi::EfiVars,
+    disk: &mut fs::File,
+    platform: Platform,
+) -> Result<PcrPredictions> {
+    DiskImage::parse(disk)?.predict(efi_vars, platform)
+}

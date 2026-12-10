@@ -10,8 +10,11 @@
 //!
 //! All multi-byte fields are big-endian.
 
+mod cli;
 pub mod kernel;
 pub mod signer;
+
+pub use cli::run;
 
 pub use kernel::KernelPrepError;
 pub use signer::{Signer, SignerError};

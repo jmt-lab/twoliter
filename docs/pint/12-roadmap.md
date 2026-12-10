@@ -9,7 +9,7 @@ output stays unchanged, through phases 0–4.
       `embedded-bundle/build.rs` read from it ([04](04-build-scripts.md)).
 - [x] Extract the substantive `build.Dockerfile` `RUN` bodies into scripts (`rpmbuild-package`,
       `fetch-variant-rpms`, ...).
-- [ ] Add `lib.rs` + `run()` to `ukisys`, `eif-builder`, `pcrsys`, `reprosys`, `pubsys`,
+- [x] Add `lib.rs` + `run()` to `ukisys`, `eif-builder`, `pcrsys`, `reprosys`, `pubsys`,
       `pubsys-setup`, `advisory-checker` ([03](03-multicall-tools.md)).
 - [ ] Extract `twoliter/src/project/` + `schema_version.rs` into `tools/twoliter-project`, with an
       `ImageResolver` trait ([06](06-legacy-loader.md#step-0-extract-toolstwoliter-project)).

@@ -22,14 +22,26 @@ Every tool crate exposes the same entry point:
 
 ```rust
 // tools/<tool>/src/lib.rs
-pub fn run<I, T>(args: I) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
+pub fn run<I, T>(args: I) -> std::process::ExitCode
 where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString> + Clone;
 ```
 
-`main.rs` becomes `fn main() { <tool>::run(std::env::args_os()).unwrap_or_else(exit_with) }`.
-twoliter's behavior does not change; it still builds the binaries through bindeps until cutover.
+`main.rs` becomes `fn main() -> ExitCode { <tool>::run(std::env::args_os()) }`. `run` returns an
+`ExitCode` rather than a `Result` so that each tool keeps its own error format and exit codes:
+
+- Arguments are parsed with `try_parse_from`, and a clap error calls `err.exit()`, so `--help`
+  and usage errors behave as before.
+- Tools that used `#[snafu::report]` print `Error: <snafu::Report>` and return 1.
+  `pubsys-setup` prints the error's `Display` and returns 1. `reprosys` keeps exit code 2 for a
+  comparison that did not verify, and `eif-builder` keeps exit code 2 for a missing implicit
+  `build` flag.
+- Async tools (`eif-builder`, `pcrsys`, `reprosys`, `pubsys`) build a multi-threaded tokio
+  runtime inside `run`, so `run` must not be called from within a runtime.
+
+Nothing beyond `run` is exposed yet; phase 4 decides the public library APIs. twoliter's
+behavior does not change; it still builds the binaries through bindeps until cutover.
 
 | Crate | Current state | Work |
 |---|---|---|
