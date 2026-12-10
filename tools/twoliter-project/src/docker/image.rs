@@ -5,13 +5,13 @@ use std::fmt::{Display, Formatter};
 /// optional as it is when using `docker`. That is, it will be looked for locally first, then at
 /// `dockerhub.io` when the registry is absent.
 #[derive(Debug, Default, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Deserialize, Serialize)]
-pub(crate) struct ImageUri {
+pub struct ImageUri {
     /// e.g. public.ecr.aws/bottlerocket
-    pub(crate) registry: Option<String>,
+    pub registry: Option<String>,
     /// e.g. my-repo
-    pub(crate) repo: String,
+    pub repo: String,
     /// e.g. v0.31.0
-    pub(crate) tag: String,
+    pub tag: String,
 }
 
 impl ImageUri {

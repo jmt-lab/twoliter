@@ -1,7 +1,8 @@
-use crate::project::{self, Locked};
+use crate::project_resolver::KraneResolver;
 use anyhow::Result;
 use clap::Parser;
 use std::path::PathBuf;
+use twoliter_project::{self as project, Locked};
 
 #[derive(Debug, Parser)]
 pub(crate) struct Fetch {
@@ -17,8 +18,9 @@ pub(crate) struct Fetch {
 impl Fetch {
     pub(super) async fn run(&self) -> Result<()> {
         let project = project::load_or_find_project(self.project_path.clone()).await?;
-        let project = project.load_lock::<Locked>().await?;
-        project.fetch(self.arch.as_str()).await?;
+        let resolver = KraneResolver::builtin();
+        let project = project.load_lock::<Locked>(&resolver).await?;
+        project.fetch(&resolver, self.arch.as_str()).await?;
         Ok(())
     }
 }

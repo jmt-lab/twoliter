@@ -1,7 +1,35 @@
-use oci_cli_wrapper::DockerArchitecture;
 use serde::de::Error;
 use serde::{Deserialize, Deserializer};
 use std::fmt::{Display, Formatter};
+
+/// An OCI platform architecture, in Docker's spelling.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Architecture {
+    Amd64,
+    Arm64,
+}
+
+impl TryFrom<&str> for Architecture {
+    type Error = anyhow::Error;
+
+    fn try_from(value: &str) -> anyhow::Result<Self> {
+        match value {
+            "x86_64" | "amd64" => Ok(Self::Amd64),
+            "aarch64" | "arm64" => Ok(Self::Arm64),
+            _ => anyhow::bail!("invalid architecture '{value}'"),
+        }
+    }
+}
+
+impl Display for Architecture {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Amd64 => "amd64",
+            Self::Arm64 => "arm64",
+        })
+    }
+}
 
 #[derive(Deserialize, Debug)]
 pub(crate) struct ManifestListView {
@@ -16,7 +44,7 @@ pub(crate) struct ManifestView {
 
 #[derive(Deserialize, Debug, Clone)]
 pub(crate) struct Platform {
-    pub architecture: DockerArchitecture,
+    pub architecture: Architecture,
 }
 
 #[derive(Deserialize, Debug)]

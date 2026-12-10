@@ -5,7 +5,7 @@
 
 use crate::{
     compatibility::SUPPORTED_TWOLITER_LOCK_SCHEMA_VERSION,
-    project::migrate::{
+    migrate::{
         implementations::V1ToV2Migrator,
         migrator::MigrationRegistry,
         parser::{detect_schema_version, parse_project_toml, UnvalidatedProject},

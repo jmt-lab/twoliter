@@ -1,7 +1,8 @@
-use crate::project;
+use crate::project_resolver::KraneResolver;
 use anyhow::Result;
 use clap::Parser;
 use std::path::PathBuf;
+use twoliter_project as project;
 
 #[derive(Debug, Parser)]
 pub(crate) struct Update {
@@ -13,7 +14,7 @@ pub(crate) struct Update {
 impl Update {
     pub(super) async fn run(&self) -> Result<()> {
         let project = project::load_or_find_project(self.project_path.clone()).await?;
-        project.create_lock().await?;
+        project.create_lock(&KraneResolver::builtin()).await?;
         Ok(())
     }
 }

@@ -110,6 +110,7 @@ pub(super) fn init_logger(level: Option<LevelFilter>, quiet: bool) {
             Builder::new()
                 .parse_default_env()
                 .filter(Some(env!("CARGO_CRATE_NAME")), effective_level)
+                .filter(Some("twoliter_project"), effective_level)
                 .init();
         }
     }

@@ -1,10 +1,11 @@
 use super::GlobalOpts;
 use crate::cargo_make::CargoMake;
-use crate::project::{self, Locked, SDKLocked, Unlocked};
+use crate::project_resolver::KraneResolver;
 use crate::tools::install_tools;
 use anyhow::Result;
 use clap::Parser;
 use std::path::PathBuf;
+use twoliter_project::{self as project, Locked, SDKLocked, Unlocked};
 
 // Most subcommands do not require kits and thus do not need to resolve and verify them against the
 // lockfile.
@@ -83,11 +84,12 @@ impl Make {
     ///
     /// Fetches kits if needed.
     async fn lock_and_fetch(&self, project: &project::Project<Unlocked>) -> Result<String> {
+        let resolver = KraneResolver::builtin();
         Ok(if self.can_skip_kit_verification(project) {
-            project.load_lock::<SDKLocked>().await?.sdk_image()
+            project.load_lock::<SDKLocked>(&resolver).await?.sdk_image()
         } else {
-            let project = project.load_lock::<Locked>().await?;
-            project.fetch(self.arch.as_str()).await?;
+            let project = project.load_lock::<Locked>(&resolver).await?;
+            project.fetch(&resolver, self.arch.as_str()).await?;
             project.sdk_image()
         }
         .project_image_uri()
@@ -100,7 +102,7 @@ mod test {
     use std::path::Path;
 
     use crate::cmd::update::Update;
-    use crate::project::VerificationTagger;
+    use twoliter_project::VerificationTagger;
 
     use super::*;
 
@@ -220,7 +222,10 @@ mod test {
         let project = project::load_or_find_project(Some(project_path))
             .await
             .unwrap();
-        let project = project.load_lock::<SDKLocked>().await.unwrap();
+        let project = project
+            .load_lock::<SDKLocked>(&KraneResolver::builtin())
+            .await
+            .unwrap();
         let sdk_source = project.sdk_image().project_image_uri().to_string();
 
         if delete_verifier_tags {

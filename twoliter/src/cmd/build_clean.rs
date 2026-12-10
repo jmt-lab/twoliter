@@ -1,9 +1,10 @@
 use crate::cargo_make::CargoMake;
-use crate::project::{self, Locked};
+use crate::project_resolver::KraneResolver;
 use crate::tools;
 use anyhow::Result;
 use clap::Parser;
 use std::path::PathBuf;
+use twoliter_project::{self as project, Locked};
 
 #[derive(Debug, Parser)]
 pub(crate) struct BuildClean {
@@ -15,7 +16,9 @@ pub(crate) struct BuildClean {
 impl BuildClean {
     pub(super) async fn run(&self) -> Result<()> {
         let project = project::load_or_find_project(self.project_path.clone()).await?;
-        let project = project.load_lock::<Locked>().await?;
+        let project = project
+            .load_lock::<Locked>(&KraneResolver::builtin())
+            .await?;
         let toolsdir = project.project_dir().join("build/tools");
         tools::install_tools(&toolsdir).await?;
         let makefile_path = toolsdir.join("Makefile.toml");

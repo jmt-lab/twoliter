@@ -2,12 +2,13 @@ use super::build_clean::BuildClean;
 use super::GlobalOpts;
 use crate::cargo_make::CargoMake;
 use crate::common::fs;
-use crate::project::{self, Locked};
+use crate::project_resolver::KraneResolver;
 use crate::tools::install_tools;
 use anyhow::{Context, Result};
 use clap::Parser;
 use std::path::PathBuf;
 use tempfile::TempDir;
+use twoliter_project::{self as project, Locked};
 
 #[derive(Debug, Parser)]
 pub(crate) enum BuildCommand {
@@ -53,8 +54,9 @@ pub(crate) struct BuildKit {
 impl BuildKit {
     pub(super) async fn run(&self, global_opts: &GlobalOpts) -> Result<()> {
         let project = project::load_or_find_project(self.project_path.clone()).await?;
-        let project = project.load_lock::<Locked>().await?;
-        project.fetch(self.arch.as_str()).await?;
+        let resolver = KraneResolver::builtin();
+        let project = project.load_lock::<Locked>(&resolver).await?;
+        project.fetch(&resolver, self.arch.as_str()).await?;
 
         let toolsdir = project.project_dir().join("build/tools");
 
@@ -117,8 +119,9 @@ pub(crate) struct BuildVariant {
 impl BuildVariant {
     pub(super) async fn run(&self, global_opts: &GlobalOpts) -> Result<()> {
         let project = project::load_or_find_project(self.project_path.clone()).await?;
-        let project = project.load_lock::<Locked>().await?;
-        project.fetch(self.arch.as_str()).await?;
+        let resolver = KraneResolver::builtin();
+        let project = project.load_lock::<Locked>(&resolver).await?;
+        project.fetch(&resolver, self.arch.as_str()).await?;
 
         let toolsdir = project.project_dir().join("build/tools");
         install_tools(&toolsdir).await?;

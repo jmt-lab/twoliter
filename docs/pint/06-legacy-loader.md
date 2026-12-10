@@ -17,6 +17,26 @@ and `schema_version.rs` live inside the twoliter binary crate. Move them into a 
 - the `docker`/`krane` specific pieces of lock resolution sit behind a trait (`ImageResolver`).
   twoliter implements it with `krane`, pint with edo's `oci` vendor / `ocilot`.
 
+The trait, as extracted:
+
+```rust
+#[async_trait]
+pub trait ImageResolver: Debug + Send + Sync {
+    async fn get_manifest(&self, uri: &str) -> Result<Vec<u8>>;          // raw JSON
+    async fn get_config_labels(&self, uri: &str) -> Result<HashMap<String, String>>;
+    async fn pull_oci_image(&self, path: &Path, uri: &str) -> Result<()>;
+}
+```
+
+`twoliter-project` owns the JSON canonicalization (`olpc-cjson`) of manifests before it computes
+lock digests, so every implementation produces the same `Twoliter.lock`. twoliter's
+`KraneResolver` wraps `oci_cli_wrapper::ImageTool`, which also canonicalizes; doing it twice is
+idempotent. The crate does not depend on `oci-cli-wrapper`: the lock code has its own small
+`Architecture` deserializer, and kit metadata is read from the config label map.
+`Project::create_lock`, `Project::load_lock`, and `Project::fetch` take `&dyn ImageResolver`.
+The async `fs` wrappers moved here too, as `twoliter_project::fs`, and twoliter re-exports them
+as `common::fs`.
+
 As part of the same work, the v1/v2 schema parser recognizes `schema-version = 3` and fails with
 "this project uses schema-version 3; build it with `pint`".
 

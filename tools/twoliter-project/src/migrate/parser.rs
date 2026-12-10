@@ -1,5 +1,5 @@
-use crate::project::{Image, ValidIdentifier, Vendor};
 use crate::schema_version::SchemaVersion;
+use crate::{Image, ValidIdentifier, Vendor};
 use anyhow::{Context, Result};
 use maplit::btreemap;
 use serde::Deserialize;

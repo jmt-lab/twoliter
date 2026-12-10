@@ -11,7 +11,7 @@ output stays unchanged, through phases 0–4.
       `fetch-variant-rpms`, ...).
 - [x] Add `lib.rs` + `run()` to `ukisys`, `eif-builder`, `pcrsys`, `reprosys`, `pubsys`,
       `pubsys-setup`, `advisory-checker` ([03](03-multicall-tools.md)).
-- [ ] Extract `twoliter/src/project/` + `schema_version.rs` into `tools/twoliter-project`, with an
+- [x] Extract `twoliter/src/project/` + `schema_version.rs` into `tools/twoliter-project`, with an
       `ImageResolver` trait ([06](06-legacy-loader.md#step-0-extract-toolstwoliter-project)).
 - [ ] Make twoliter reject `schema-version = 3` with a "use pint" message.
 - [ ] Expose buildsys input-set and lookaside-URL logic as library functions.

@@ -1,5 +1,5 @@
-pub use crate::project::migrate::ProjectMigrator;
-use crate::project::migrate::V1ToV2Migrator;
+pub use crate::migrate::ProjectMigrator;
+use crate::migrate::V1ToV2Migrator;
 use anyhow::{Context, Ok, Result};
 use std::{
     any::Any,

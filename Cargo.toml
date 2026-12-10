@@ -21,6 +21,7 @@ members = [
     "tools/reprosys",
     "tools/serde-templated",
     "tools/serde-templated-derive",
+    "tools/twoliter-project",
     "tools/ukisys",
     "tools/unplug",
 
@@ -87,6 +88,7 @@ serde-templated = { version = "0.1", path = "tools/serde-templated" }
 serde-templated-derive = { version = "0.1", path = "tools/serde-templated-derive" }
 
 twoliter = { version = "0.27.0", path = "twoliter", artifact = [ "bin:twoliter" ] }
+twoliter-project = { version = "0.1", path = "tools/twoliter-project" }
 twoliter-tool-advisory-checker = { version = "0.1", path = "twoliter/src/tool-crates/advisory-checker" }
 twoliter-tool-buildsys = { version = "0.1", path = "twoliter/src/tool-crates/buildsys" }
 twoliter-tool-eif-builder = { version = "0.1", path = "twoliter/src/tool-crates/eif-builder" }

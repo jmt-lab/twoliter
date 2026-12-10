@@ -8,7 +8,7 @@ use std::any::Any;
 use anyhow::{Context, Result};
 
 use crate::{
-    project::migrate::{
+    migrate::{
         parser::{UnvalidatedProjectV1, UnvalidatedProjectV2},
         ProjectMigrator,
     },

@@ -5,11 +5,8 @@ use clap::Parser;
 mod cargo_make;
 mod cmd;
 mod common;
-mod compatibility;
-mod docker;
 mod preflight;
-mod project;
-mod schema_version;
+mod project_resolver;
 /// Test code that should only be compiled when running tests.
 #[cfg(test)]
 mod test;

@@ -103,7 +103,7 @@ impl LockfileVerifier for Lock {
 
 /// Writes marker files indicating which artifacts have been resolved and verified against the lock
 #[derive(Debug)]
-pub(crate) struct VerificationTagger {
+pub struct VerificationTagger {
     tags: BTreeSet<VerifyTag>,
 }
 
@@ -156,7 +156,7 @@ impl VerificationTagger {
 
     /// Deletes any existing verifier marker files in the kits directory
     #[instrument(level = "trace", skip(external_kits_dir))]
-    pub(crate) async fn cleanup_existing_tags<P: AsRef<Path>>(external_kits_dir: P) -> Result<()> {
+    pub async fn cleanup_existing_tags<P: AsRef<Path>>(external_kits_dir: P) -> Result<()> {
         let external_kits_dir = external_kits_dir.as_ref();
 
         debug!("Cleaning up any existing tag files for resolved artifacts",);

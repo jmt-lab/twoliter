@@ -1,9 +1,10 @@
 use crate::cargo_make::CargoMake;
-use crate::project::{self, Locked};
+use crate::project_resolver::KraneResolver;
 use crate::tools::install_tools;
 use anyhow::Result;
 use clap::Parser;
 use std::path::PathBuf;
+use twoliter_project::{self as project, Locked};
 
 /// Group all publish commands
 #[derive(Debug, Parser)]
@@ -39,7 +40,9 @@ pub(crate) struct PublishKit {
 impl PublishKit {
     pub(super) async fn run(&self) -> Result<()> {
         let project = project::load_or_find_project(self.project_path.clone()).await?;
-        let project = project.load_lock::<Locked>().await?;
+        let project = project
+            .load_lock::<Locked>(&KraneResolver::builtin())
+            .await?;
         let toolsdir = project.project_dir().join("build/tools");
         install_tools(&toolsdir).await?;
         let makefile_path = toolsdir.join("Makefile.toml");

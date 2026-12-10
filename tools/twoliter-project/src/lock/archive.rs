@@ -1,8 +1,8 @@
 use super::views::{IndexView, ManifestLayoutView};
-use crate::common::fs::{create_dir_all, read, read_to_string, remove_dir_all, write};
+use crate::fs::{create_dir_all, read, read_to_string, remove_dir_all, write};
+use crate::ImageResolver;
 use anyhow::{Context, Result};
 use futures::TryStreamExt;
-use oci_cli_wrapper::ImageTool;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use tar::Archive as TarArchive;
@@ -40,13 +40,13 @@ impl OCIArchive {
     }
 
     #[instrument(level = "trace", skip_all, fields(registry = %self.registry, repository = %self.repository, digest = %self.digest))]
-    pub async fn pull_image(&self, image_tool: &ImageTool) -> Result<()> {
+    pub async fn pull_image(&self, resolver: &dyn ImageResolver) -> Result<()> {
         let digest_uri = self.uri();
         debug!("Pulling image '{}'", digest_uri);
         let oci_archive_path = self.archive_path();
         if !oci_archive_path.exists() {
             create_dir_all(&oci_archive_path).await?;
-            image_tool
+            resolver
                 .pull_oci_image(oci_archive_path.as_path(), digest_uri.as_str())
                 .await?;
         } else {

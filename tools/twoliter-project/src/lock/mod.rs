@@ -12,16 +12,15 @@ mod verification;
 /// Implements view models of common OCI manifest and configuration types
 mod views;
 
-pub(crate) use self::verification::VerificationTagger;
+pub use self::verification::VerificationTagger;
 
-use crate::common::fs::{create_dir_all, read, write};
 use crate::compatibility::SUPPORTED_TWOLITER_LOCK_SCHEMA_VERSION;
-use crate::project::{Project, ValidIdentifier};
+use crate::fs::{create_dir_all, read, write};
 use crate::schema_version::SchemaVersion;
+use crate::{ImageResolver, Project, ValidIdentifier};
 use anyhow::{bail, ensure, Context, Result};
 use futures::{stream, StreamExt, TryStreamExt};
-use image::{ImageResolver, LockedImage};
-use oci_cli_wrapper::ImageTool;
+use image::{DependencyResolver, LockedImage};
 use olpc_cjson::CanonicalFormatter as CanonicalJsonFormatter;
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -69,10 +68,13 @@ impl LockedSDK {
     ///
     /// Re-resolves the project's SDK to ensure that the lockfile matches the state of the world.
     #[instrument(level = "trace", skip(project))]
-    pub(super) async fn load(project: &Project<Unlocked>) -> Result<Self> {
+    pub(super) async fn load(
+        project: &Project<Unlocked>,
+        resolver: &dyn ImageResolver,
+    ) -> Result<Self> {
         info!("Resolving SDK project reference to check against lock file");
         let current_lock = Lock::current_lock_state(project).await?;
-        let resolved_lock = Self::resolve_sdk(project)
+        let resolved_lock = Self::resolve_sdk(project, resolver)
             .await?
             .context("Project does not have explicit SDK image.")?;
 
@@ -97,7 +99,10 @@ impl LockedSDK {
     ///
     /// Returns `None` if the project does not have an explicit SDK image.
     #[instrument(level = "trace", skip(project))]
-    async fn resolve_sdk(project: &Project<Unlocked>) -> Result<Option<Self>> {
+    async fn resolve_sdk(
+        project: &Project<Unlocked>,
+        resolver: &dyn ImageResolver,
+    ) -> Result<Option<Self>> {
         debug!("Attempting to resolve workspace SDK");
         let sdk = match project.direct_sdk_image_dep() {
             Some(sdk) => sdk?,
@@ -108,10 +113,9 @@ impl LockedSDK {
         };
 
         debug!(?sdk, "Resolving workspace SDK");
-        let image_tool = ImageTool::from_builtin_krane();
-        ImageResolver::from_image(&sdk)?
+        DependencyResolver::from_image(&sdk)?
             .skip_metadata_retrieval() // SDKs don't have metadata
-            .resolve(&image_tool)
+            .resolve(resolver)
             .await
             .map(|(sdk, _)| Some(Self(sdk)))
     }
@@ -136,11 +140,14 @@ pub(crate) struct Lock {
 #[allow(dead_code)]
 impl Lock {
     #[instrument(level = "trace", skip(project))]
-    pub(super) async fn create(project: &Project<Unlocked>) -> Result<Self> {
+    pub(super) async fn create(
+        project: &Project<Unlocked>,
+        resolver: &dyn ImageResolver,
+    ) -> Result<Self> {
         let lock_file_path = project.project_dir().join(TWOLITER_LOCK);
 
         info!("Resolving project references to create lock file");
-        let lock_state = Self::resolve(project).await?;
+        let lock_state = Self::resolve(project, resolver).await?;
         let lock_str = toml::to_string(&lock_state).context("failed to serialize lock file")?;
 
         debug!("Writing new lock file to '{}'", lock_file_path.display());
@@ -155,11 +162,14 @@ impl Lock {
     /// Re-resolves the project's dependencies to ensure that the lockfile matches the state of the
     /// world.
     #[instrument(level = "trace", skip(project))]
-    pub(super) async fn load(project: &Project<Unlocked>) -> Result<Self> {
+    pub(super) async fn load(
+        project: &Project<Unlocked>,
+        resolver: &dyn ImageResolver,
+    ) -> Result<Self> {
         info!("Resolving project references to check against lock file");
 
         let current_lock = Self::current_lock_state(project).await?;
-        let resolved_lock = Self::resolve(project).await?;
+        let resolved_lock = Self::resolve(project, resolver).await?;
 
         debug!(
             current_lock=?current_lock,
@@ -244,8 +254,12 @@ impl Lock {
 
     /// Fetches all external kits defined in a Twoliter.lock to the build directory
     #[instrument(level = "trace", skip_all)]
-    pub(crate) async fn fetch(&self, project: &Project<Locked>, arch: &str) -> Result<()> {
-        let image_tool = ImageTool::from_builtin_krane();
+    pub(crate) async fn fetch(
+        &self,
+        project: &Project<Locked>,
+        resolver: &dyn ImageResolver,
+        arch: &str,
+    ) -> Result<()> {
         let target_dir = project.external_kits_dir();
         create_dir_all(&target_dir).await.context(format!(
             "failed to create external-kits directory at {}",
@@ -262,9 +276,8 @@ impl Lock {
             .map(|kit| {
                 Result::<_, anyhow::Error>::Ok(async {
                     let image = project.as_project_image(kit)?;
-                    let resolver = ImageResolver::from_image(&image)?;
-                    resolver
-                        .extract(&image_tool, &project.external_kits_dir(), arch)
+                    DependencyResolver::from_image(&image)?
+                        .extract(resolver, &project.external_kits_dir(), arch)
                         .await?;
                     Ok(())
                 })
@@ -309,10 +322,9 @@ impl Lock {
     }
 
     #[instrument(level = "trace", skip(project))]
-    async fn resolve(project: &Project<Unlocked>) -> Result<Self> {
+    async fn resolve(project: &Project<Unlocked>, resolver: &dyn ImageResolver) -> Result<Self> {
         let mut known: HashMap<(ValidIdentifier, ValidIdentifier), Version> = HashMap::new();
         let mut locked: Vec<LockedImage> = Vec::new();
-        let image_tool = ImageTool::from_builtin_krane();
         let mut remaining = project.direct_kit_deps()?;
 
         let mut sdk_set = HashSet::new();
@@ -346,8 +358,8 @@ impl Lock {
                     (image.name().clone(), image.vendor_name().clone()),
                     image.version().clone(),
                 );
-                let image_resolver = ImageResolver::from_image(image)?;
-                let (locked_image, metadata) = image_resolver.resolve(&image_tool).await?;
+                let image_resolver = DependencyResolver::from_image(image)?;
+                let (locked_image, metadata) = image_resolver.resolve(resolver).await?;
                 let metadata = metadata.context(format!(
                     "failed to validate kit image with name {} from vendor {}",
                     locked_image.name, locked_image.vendor
@@ -375,9 +387,9 @@ impl Lock {
             .context("no sdk was found for use, please specify a sdk in Twoliter.toml")?;
 
         debug!(?sdk, "Resolving workspace SDK");
-        let (sdk, _metadata) = ImageResolver::from_image(sdk)?
+        let (sdk, _metadata) = DependencyResolver::from_image(sdk)?
             .skip_metadata_retrieval() // SDKs don't have metadata
-            .resolve(&image_tool)
+            .resolve(resolver)
             .await?;
 
         Ok(Self {

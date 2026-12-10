@@ -1,16 +1,17 @@
 use super::archive::OCIArchive;
-use super::views::ManifestListView;
-use crate::common::fs::create_dir_all;
+use super::views::{Architecture, ManifestListView};
 use crate::compatibility::SUPPORTED_KIT_METADATA_VERSION;
-use crate::project::{Image, ProjectImage, ValidIdentifier, VendedArtifact};
+use crate::fs::create_dir_all;
+use crate::resolver::canonical_manifest;
+use crate::{Image, ImageResolver, ProjectImage, ValidIdentifier, VendedArtifact};
 use anyhow::{bail, Context, Result};
 use base64::Engine;
 use futures::{pin_mut, stream, StreamExt, TryStreamExt};
 use log::trace;
-use oci_cli_wrapper::{ConfigView, DockerArchitecture, ImageTool};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
+use std::collections::HashMap;
 use std::fmt::{Debug, Display, Formatter};
 use std::path::Path;
 use tracing::{debug, error, info, instrument};
@@ -101,14 +102,14 @@ pub(crate) struct EncodedKitMetadata(String);
 
 impl EncodedKitMetadata {
     #[instrument(level = "trace")]
-    async fn try_from_image(image_uri: &str, image_tool: &ImageTool) -> Result<Self> {
+    async fn try_from_image(image_uri: &str, resolver: &dyn ImageResolver) -> Result<Self> {
         tracing::trace!(image_uri, "Extracting kit metadata from OCI image config");
-        let config = image_tool.get_config(image_uri).await?;
-        let kit_metadata = EncodedKitMetadata(Self::extract_encoded_kit_metadata(&config)?);
+        let labels = resolver.get_config_labels(image_uri).await?;
+        let kit_metadata = EncodedKitMetadata(Self::extract_encoded_kit_metadata(&labels)?);
 
         tracing::trace!(
             image_uri,
-            image_config = ?config,
+            image_labels = ?labels,
             ?kit_metadata,
             "Kit metadata retrieved from image config"
         );
@@ -116,16 +117,13 @@ impl EncodedKitMetadata {
         Ok(kit_metadata)
     }
 
-    fn extract_encoded_kit_metadata(oci_config: &ConfigView) -> Result<String> {
-        let encoded_metadata = oci_config
-            .labels
-            .get(supported_kit_metadata_label().as_str());
+    fn extract_encoded_kit_metadata(labels: &HashMap<String, String>) -> Result<String> {
+        let encoded_metadata = labels.get(supported_kit_metadata_label().as_str());
 
         match encoded_metadata {
             Some(encoded_metadata) => Ok(encoded_metadata.to_owned()),
             None => {
-                if let Some(kit_label) = oci_config
-                    .labels
+                if let Some(kit_label) = labels
                     .keys()
                     .find(|label| label.starts_with(KIT_METADATA_LABEL_PREFIX))
                 {
@@ -188,13 +186,14 @@ impl Debug for EncodedKitMetadata {
     }
 }
 
+/// Resolves one image dependency to a [`LockedImage`] and extracts it.
 #[derive(Debug)]
-pub struct ImageResolver {
+pub(crate) struct DependencyResolver {
     image: ProjectImage,
     skip_metadata_retrieval: bool,
 }
 
-impl ImageResolver {
+impl DependencyResolver {
     pub(crate) fn from_image(image: &ProjectImage) -> Result<Self> {
         Ok(Self {
             image: image.clone(),
@@ -215,10 +214,10 @@ impl ImageResolver {
         fields(image = %self.image, uri = %self.image.project_image_uri())
     )]
     /// Calculate the digest of the locked image
-    async fn calculate_digest(&self, image_tool: &ImageTool) -> Result<String> {
+    async fn calculate_digest(&self, resolver: &dyn ImageResolver) -> Result<String> {
         let image_uri = self.image.project_image_uri();
         let image_uri_str = image_uri.to_string();
-        let manifest_bytes = image_tool.get_manifest(image_uri_str.as_str()).await?;
+        let manifest_bytes = canonical_manifest(resolver, image_uri_str.as_str()).await?;
         let digest = sha2::Sha256::digest(manifest_bytes.as_slice());
         let digest = base64::engine::general_purpose::STANDARD.encode(digest);
         debug!(
@@ -232,10 +231,10 @@ impl ImageResolver {
         level = "trace",
         fields(image = %self.image, uri = %self.image.project_image_uri())
     )]
-    async fn get_manifest(&self, image_tool: &ImageTool) -> Result<ManifestListView> {
+    async fn get_manifest(&self, resolver: &dyn ImageResolver) -> Result<ManifestListView> {
         let uri = self.image.project_image_uri().to_string();
         debug!(image=%self.image, uri, "Fetching image manifest.");
-        let manifest_bytes = image_tool.get_manifest(uri.as_str()).await?;
+        let manifest_bytes = canonical_manifest(resolver, uri.as_str()).await?;
         serde_json::from_slice(manifest_bytes.as_slice())
             .context("failed to deserialize manifest list")
     }
@@ -246,13 +245,13 @@ impl ImageResolver {
     )]
     pub(crate) async fn resolve(
         &self,
-        image_tool: &ImageTool,
+        resolver: &dyn ImageResolver,
     ) -> Result<(LockedImage, Option<ImageMetadata>)> {
         // First get the manifest list
         let uri = self.image.project_image_uri();
         info!("Resolving dependency image dependency '{}'.", self.image);
 
-        let manifest_list = self.get_manifest(image_tool).await?;
+        let manifest_list = self.get_manifest(resolver).await?;
         let registry = uri
             .registry
             .as_ref()
@@ -264,7 +263,7 @@ impl ImageResolver {
             vendor: self.image.vendor_name().to_owned(),
             // The source is the image uri without the tag, which is the digest
             source: self.image.original_source_uri().to_string(),
-            digest: self.calculate_digest(image_tool).await?,
+            digest: self.calculate_digest(resolver).await?,
         };
 
         if self.skip_metadata_retrieval {
@@ -277,7 +276,7 @@ impl ImageResolver {
             let repo = uri.repo.clone();
             async move {
                 let image_uri = format!("{registry}/{repo}@{}", manifest.digest);
-                EncodedKitMetadata::try_from_image(&image_uri, image_tool).await
+                EncodedKitMetadata::try_from_image(&image_uri, resolver).await
             }
         });
         pin_mut!(embedded_kit_metadata);
@@ -309,7 +308,12 @@ impl ImageResolver {
         level = "trace",
         fields(uri = %self.image.project_image_uri(), path = %path.as_ref().display())
     )]
-    pub(crate) async fn extract<P>(&self, image_tool: &ImageTool, path: P, arch: &str) -> Result<()>
+    pub(crate) async fn extract<P>(
+        &self,
+        resolver: &dyn ImageResolver,
+        path: P,
+        arch: &str,
+    ) -> Result<()>
     where
         P: AsRef<Path>,
     {
@@ -329,8 +333,8 @@ impl ImageResolver {
 
         // First get the manifest for the specific requested architecture
         let uri = self.image.project_image_uri();
-        let manifest_list = self.get_manifest(image_tool).await?;
-        let docker_arch = DockerArchitecture::try_from(arch)?;
+        let manifest_list = self.get_manifest(resolver).await?;
+        let docker_arch = Architecture::try_from(arch)?;
         let manifest = manifest_list
             .manifests
             .iter()
@@ -349,7 +353,7 @@ impl ImageResolver {
         )?;
 
         // Checks for the saved image locally, or else pulls and saves it
-        oci_archive.pull_image(image_tool).await?;
+        oci_archive.pull_image(resolver).await?;
 
         // Checks if this archive has already been extracted by checking a digest file
         // otherwise cleans up the path and unpacks the archive
@@ -362,7 +366,6 @@ impl ImageResolver {
 #[cfg(test)]
 mod test {
     use super::*;
-    use std::collections::HashMap;
 
     #[test]
     fn test_try_debug_image_metadata_succeeds() {
@@ -390,17 +393,19 @@ mod test {
 
     #[test]
     fn test_extract_encoded_kit_metadata_fails_no_label() {
-        EncodedKitMetadata::extract_encoded_kit_metadata(&ConfigView {
-            labels: HashMap::from([("foo".to_string(), "bar".to_string())]),
-        })
+        EncodedKitMetadata::extract_encoded_kit_metadata(&HashMap::from([(
+            "foo".to_string(),
+            "bar".to_string(),
+        )]))
         .expect_err("no label");
     }
 
     #[test]
     fn test_extract_encoded_kit_metadata_fails_older_metadata() {
-        let err = EncodedKitMetadata::extract_encoded_kit_metadata(&ConfigView {
-            labels: HashMap::from([(format!("{KIT_METADATA_LABEL_PREFIX}v0"), "bar".to_string())]),
-        })
+        let err = EncodedKitMetadata::extract_encoded_kit_metadata(&HashMap::from([(
+            format!("{KIT_METADATA_LABEL_PREFIX}v0"),
+            "bar".to_string(),
+        )]))
         .expect_err("too old")
         .to_string();
 
@@ -409,12 +414,10 @@ mod test {
 
     #[test]
     fn test_extract_encoded_kit_metadata_fails_newer_metadata() {
-        let err = EncodedKitMetadata::extract_encoded_kit_metadata(&ConfigView {
-            labels: HashMap::from([(
-                format!("{KIT_METADATA_LABEL_PREFIX}v9999"),
-                "bar".to_string(),
-            )]),
-        })
+        let err = EncodedKitMetadata::extract_encoded_kit_metadata(&HashMap::from([(
+            format!("{KIT_METADATA_LABEL_PREFIX}v9999"),
+            "bar".to_string(),
+        )]))
         .expect_err("too new")
         .to_string();
 
@@ -423,12 +426,10 @@ mod test {
 
     #[test]
     fn test_extract_encoded_kit_metadata_fails_metadata_ver_unparseable() {
-        let err = EncodedKitMetadata::extract_encoded_kit_metadata(&ConfigView {
-            labels: HashMap::from([(
-                format!("{KIT_METADATA_LABEL_PREFIX}notaversion"),
-                "foo".to_string(),
-            )]),
-        })
+        let err = EncodedKitMetadata::extract_encoded_kit_metadata(&HashMap::from([(
+            format!("{KIT_METADATA_LABEL_PREFIX}notaversion"),
+            "foo".to_string(),
+        )]))
         .expect_err("not a version")
         .to_string();
 
@@ -438,12 +439,10 @@ mod test {
     #[test]
     fn test_extract_encoded_kit_metadata_succeeds_current_metadata_version() {
         assert_eq!(
-            EncodedKitMetadata::extract_encoded_kit_metadata(&ConfigView {
-                labels: HashMap::from([(
-                    format!("{KIT_METADATA_LABEL_PREFIX}{SUPPORTED_KIT_METADATA_VERSION}"),
-                    "bar".to_string(),
-                )]),
-            })
+            EncodedKitMetadata::extract_encoded_kit_metadata(&HashMap::from([(
+                format!("{KIT_METADATA_LABEL_PREFIX}{SUPPORTED_KIT_METADATA_VERSION}"),
+                "bar".to_string(),
+            )]))
             .unwrap(),
             "bar".to_string()
         );

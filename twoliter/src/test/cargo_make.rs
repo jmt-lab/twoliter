@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use semver::Version;
 use serde::Deserialize;
 
-use crate::project::ValidIdentifier;
-use crate::{cargo_make::CargoMake, project::Project, test::data_dir};
+use crate::{cargo_make::CargoMake, test::data_dir};
+use twoliter_project::{Project, ValidIdentifier};
 
 #[tokio::test]
 async fn test_cargo_make() {

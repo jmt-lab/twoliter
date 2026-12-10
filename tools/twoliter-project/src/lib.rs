@@ -1,16 +1,30 @@
+//! The Twoliter project model: `Twoliter.toml`, `Twoliter.override`, and `Twoliter.lock`.
+//!
+//! Loading, migrating, validating, and locking a project lives here so that both twoliter and
+//! pint use one implementation. Registry access goes through the [`ImageResolver`] trait, so this
+//! crate does not depend on any particular image tool.
+
+pub mod compatibility;
+pub mod docker;
+pub mod fs;
 mod lock;
 mod migrate;
-pub(crate) mod vendor;
+mod resolver;
+mod schema_version;
+#[cfg(test)]
+mod test_data;
+mod vendor;
 
+pub use self::resolver::ImageResolver;
 pub(crate) use self::vendor::ArtifactVendor;
-pub(crate) use lock::VerificationTagger;
+pub use lock::VerificationTagger;
 use path_absolutize::Absolutize;
 
 use self::lock::{Lock, LockedSDK, Override};
 use self::migrate::parser::UnvalidatedProject;
-use crate::common::fs::{self, read_to_string};
 use crate::compatibility::LATEST_TWOLITER_PROJECT_SCHEMA_VERSION;
 use crate::docker::ImageUri;
+use crate::fs::read_to_string;
 use crate::schema_version::SchemaVersion;
 use anyhow::{ensure, Context, Result};
 use async_recursion::async_recursion;
@@ -36,7 +50,7 @@ const TWOLITER_OVERRIDES: &str = "Twoliter.override";
 /// we use it, otherwise we search for the file. Returns the `Project` and the path at which it was
 /// found (this is the same as `user_path` if provided).
 #[instrument(level = "trace")]
-pub(crate) async fn load_or_find_project(user_path: Option<PathBuf>) -> Result<Project<Unlocked>> {
+pub async fn load_or_find_project(user_path: Option<PathBuf>) -> Result<Project<Unlocked>> {
     let project = match user_path {
         None => Project::find_and_load(".").await?,
         Some(p) => Project::load(&p).await?,
@@ -50,7 +64,7 @@ pub(crate) async fn load_or_find_project(user_path: Option<PathBuf>) -> Result<P
 
 /// Represents the structure of a `Twoliter.toml` project file.
 #[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd)]
-pub(crate) struct Project<L: ProjectLock> {
+pub struct Project<L: ProjectLock> {
     filepath: PathBuf,
     project_dir: PathBuf,
 
@@ -80,7 +94,7 @@ pub(crate) struct Project<L: ProjectLock> {
 
 impl Project<Unlocked> {
     /// Load a `Twoliter.toml` file from the given file path (it can have any filename).
-    pub(crate) async fn load<P: AsRef<Path>>(path: P) -> Result<Self> {
+    pub async fn load<P: AsRef<Path>>(path: P) -> Result<Self> {
         let path = fs::canonicalize(path).await?;
         let data = fs::read_to_string(&path)
             .await
@@ -105,7 +119,7 @@ impl Project<Unlocked> {
     /// move up (i.e. `cd ..`) until it is found. Return an error if there is no parent directory.
     #[allow(clippy::double_must_use)]
     #[async_recursion]
-    pub(crate) async fn find_and_load<P>(dir: P) -> Result<Self>
+    pub async fn find_and_load<P>(dir: P) -> Result<Self>
     where
         P: Send + AsRef<Path>,
     {
@@ -131,15 +145,20 @@ impl Project<Unlocked> {
         Self::find_and_load(parent).await
     }
 
-    pub(crate) async fn create_lock(self) -> Result<Project<Locked>> {
-        let lock = Lock::create(&self).await?;
+    /// Resolves every dependency and writes a new `Twoliter.lock`.
+    pub async fn create_lock(self, resolver: &dyn ImageResolver) -> Result<Project<Locked>> {
+        let lock = Lock::create(&self, resolver).await?;
         Ok(self.with_new_lock(lock))
     }
 
-    pub(crate) async fn load_lock<NL: ProjectLock>(&self) -> Result<Project<NL>> {
+    /// Re-resolves the dependencies that `NL` covers and checks them against `Twoliter.lock`.
+    pub async fn load_lock<NL: ProjectLock>(
+        &self,
+        resolver: &dyn ImageResolver,
+    ) -> Result<Project<NL>> {
         VerificationTagger::cleanup_existing_tags(self.external_kits_dir()).await?;
 
-        let resolved_lock = NL::load_lock(self, private::SealToken).await?;
+        let resolved_lock = NL::load_lock(self, resolver, private::SealToken).await?;
 
         resolved_lock
             .verification_tagger(private::SealToken)
@@ -167,15 +186,15 @@ impl<L: ProjectLock> Project<L> {
         }
     }
 
-    pub(crate) fn filepath(&self) -> PathBuf {
+    pub fn filepath(&self) -> PathBuf {
         self.filepath.clone()
     }
 
-    pub(crate) fn project_dir(&self) -> PathBuf {
+    pub fn project_dir(&self) -> PathBuf {
         self.project_dir.clone()
     }
 
-    pub(crate) fn external_kits_dir(&self) -> PathBuf {
+    pub fn external_kits_dir(&self) -> PathBuf {
         self.project_dir.join(EXTERNAL_KIT_DIRECTORY)
     }
 
@@ -183,7 +202,7 @@ impl<L: ProjectLock> Project<L> {
         self.project_dir.join(EXTERNAL_KIT_METADATA)
     }
 
-    pub(crate) fn release_version(&self) -> &str {
+    pub fn release_version(&self) -> &str {
         self.release_version.as_str()
     }
 
@@ -194,7 +213,7 @@ impl<L: ProjectLock> Project<L> {
             .collect()
     }
 
-    pub(crate) fn direct_sdk_image_dep(&self) -> Option<Result<ProjectImage>> {
+    pub fn direct_sdk_image_dep(&self) -> Option<Result<ProjectImage>> {
         self.sdk.as_ref().map(|sdk| self.as_project_image(sdk))
     }
 
@@ -231,7 +250,7 @@ impl<L: ProjectLock> Project<L> {
 
     /// Returns a list of the names of Go modules by searching the `sources` directory for `go.mod`
     /// files.
-    pub(crate) async fn find_go_modules(&self) -> Result<Vec<String>> {
+    pub async fn find_go_modules(&self) -> Result<Vec<String>> {
         let root = self.project_dir.join("sources");
         if !root.exists() {
             return Ok(Vec::new());
@@ -280,7 +299,7 @@ impl<L: ProjectLock> Project<L> {
 }
 
 impl Project<SDKLocked> {
-    pub(crate) fn sdk_image(&self) -> ProjectImage {
+    pub fn sdk_image(&self) -> ProjectImage {
         let SDKLocked(lock) = &self.lock;
         self.as_project_image(&lock.0)
             .expect("Could not find SDK vendor despite lock resolution succeeding?")
@@ -289,9 +308,9 @@ impl Project<SDKLocked> {
 
 impl Project<Locked> {
     /// Fetches all external kits defined in a Twoliter.lock to the build directory
-    pub(crate) async fn fetch(&self, arch: &str) -> Result<()> {
+    pub async fn fetch(&self, resolver: &dyn ImageResolver, arch: &str) -> Result<()> {
         let Locked(lock) = &self.lock;
-        lock.fetch(self, arch).await
+        lock.fetch(self, resolver, arch).await
     }
 
     #[expect(dead_code)]
@@ -304,7 +323,7 @@ impl Project<Locked> {
             .expect("Could not find kit vendor despite lock resolution succeeding?")
     }
 
-    pub(crate) fn sdk_image(&self) -> ProjectImage {
+    pub fn sdk_image(&self) -> ProjectImage {
         let Locked(lock) = &self.lock;
         self.as_project_image(&lock.sdk)
             .expect("Could not find SDK vendor despite lock resolution succeeding?")
@@ -312,7 +331,7 @@ impl Project<Locked> {
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
-pub(crate) struct ProjectImage {
+pub struct ProjectImage {
     image: Image,
     vendor: ArtifactVendor,
 }
@@ -366,7 +385,7 @@ impl ProjectImage {
     /// Returns the image URI that the project will use for this image
     ///
     /// This could be different than the source_uri if overridden.
-    pub(crate) fn project_image_uri(&self) -> ImageUri {
+    pub fn project_image_uri(&self) -> ImageUri {
         ImageUri {
             registry: Some(self.vendor.registry().to_string()),
             repo: self.vendor.repo_for(&self.image).to_string(),
@@ -385,7 +404,7 @@ pub(crate) trait VendedArtifact: std::fmt::Debug {
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub(crate) struct ValidIdentifier(pub(crate) String);
+pub struct ValidIdentifier(pub String);
 
 impl Serialize for ValidIdentifier {
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
@@ -614,9 +633,13 @@ impl UnvalidatedProject {
 /// Marker trait that dictates what artifacts have been validated in the lock.
 #[allow(clippy::double_must_use)]
 #[async_trait]
-pub(crate) trait ProjectLock: Sized + Debug + Send + Sync + 'static {
+pub trait ProjectLock: Sized + Debug + Send + Sync + 'static {
     /// Loads the project lock for the given project.
-    async fn load_lock(project: &Project<Unlocked>, _: private::SealToken) -> Result<Self>;
+    async fn load_lock(
+        project: &Project<Unlocked>,
+        resolver: &dyn ImageResolver,
+        _: private::SealToken,
+    ) -> Result<Self>;
 
     /// Returns a `VerificationTagger` for this lock type.
     fn verification_tagger(&self, _: private::SealToken) -> VerificationTagger;
@@ -628,7 +651,11 @@ pub struct Unlocked;
 
 #[async_trait]
 impl ProjectLock for Unlocked {
-    async fn load_lock(_project: &Project<Unlocked>, _: private::SealToken) -> Result<Self> {
+    async fn load_lock(
+        _project: &Project<Unlocked>,
+        _resolver: &dyn ImageResolver,
+        _: private::SealToken,
+    ) -> Result<Self> {
         Ok(Unlocked)
     }
 
@@ -643,8 +670,12 @@ pub struct SDKLocked(LockedSDK);
 
 #[async_trait]
 impl ProjectLock for SDKLocked {
-    async fn load_lock(project: &Project<Unlocked>, _: private::SealToken) -> Result<Self> {
-        LockedSDK::load(project).await.map(Self)
+    async fn load_lock(
+        project: &Project<Unlocked>,
+        resolver: &dyn ImageResolver,
+        _: private::SealToken,
+    ) -> Result<Self> {
+        LockedSDK::load(project, resolver).await.map(Self)
     }
 
     fn verification_tagger(&self, _: private::SealToken) -> VerificationTagger {
@@ -664,8 +695,12 @@ pub struct Locked(Lock);
 
 #[async_trait]
 impl ProjectLock for Locked {
-    async fn load_lock(project: &Project<Unlocked>, _: private::SealToken) -> Result<Self> {
-        Lock::load(project).await.map(Self)
+    async fn load_lock(
+        project: &Project<Unlocked>,
+        resolver: &dyn ImageResolver,
+        _: private::SealToken,
+    ) -> Result<Self> {
+        Lock::load(project, resolver).await.map(Self)
     }
 
     fn verification_tagger(&self, _: private::SealToken) -> VerificationTagger {
@@ -689,9 +724,9 @@ mod private {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::common::fs;
+    use crate::fs;
     use crate::schema_version::SchemaVersion;
-    use crate::test::{data_dir, projects_dir};
+    use crate::test_data::{data_dir, projects_dir};
     use tempfile::TempDir;
 
     /// Ensure that `Twoliter.toml` can be deserialized.

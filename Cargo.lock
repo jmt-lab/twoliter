@@ -5170,14 +5170,11 @@ name = "twoliter"
 version = "0.27.0"
 dependencies = [
  "anyhow",
- "async-recursion",
  "async-trait",
  "async-walkdir",
  "aws-config",
  "aws-sdk-ec2",
  "aws-sdk-sts",
- "base64 0.22.1",
- "buildsys-config",
  "bytes",
  "clap",
  "env_logger",
@@ -5188,22 +5185,19 @@ dependencies = [
  "krane-bundle",
  "lazy_static",
  "log",
- "maplit",
- "mockall",
  "oci-cli-wrapper",
- "olpc-cjson",
  "path-absolutize",
  "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "strum",
  "tar",
  "tempfile",
  "test-case",
  "tokio",
  "toml",
  "tracing",
+ "twoliter-project",
  "twoliter-tool-advisory-checker",
  "twoliter-tool-buildsys",
  "twoliter-tool-eif-builder",
@@ -5219,6 +5213,34 @@ dependencies = [
  "uuid",
  "which",
  "zstd",
+]
+
+[[package]]
+name = "twoliter-project"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-recursion",
+ "async-trait",
+ "async-walkdir",
+ "base64 0.22.1",
+ "buildsys-config",
+ "futures",
+ "log",
+ "maplit",
+ "mockall",
+ "olpc-cjson",
+ "path-absolutize",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "strum",
+ "tar",
+ "tempfile",
+ "tokio",
+ "toml",
+ "tracing",
 ]
 
 [[package]]
