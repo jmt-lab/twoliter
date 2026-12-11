@@ -48,8 +48,36 @@ test:
 integ:
 	cargo test --manifest-path tests/integration-tests/Cargo.toml -- --include-ignored
 
+# pint must not use artifact dependencies or link the crates they replace (docs/pint/02).
+PINT_RETIRED_CRATES := twoliter-tool-|include-env-compressed|krane-bundle|unplug|pipesys|oci-cli-wrapper
+
+# The artifact check reads the declared dependencies from `cargo metadata`, so dependencies
+# that inherit `artifact` through `workspace = true` count, for every crate in pint's tree
+# (`cargo metadata` unifies features across the workspace; `cargo tree -p pint` does not).
+PINT_BINDEPS_JQ := ($$crates | split("\n") | map(select(. != ""))) as $$names \
+	| .packages[] | select(.name | IN($$names[])) | . as $$pkg \
+	| .dependencies[] | select(.artifact != null and .kind != "dev" and (.name | IN($$names[]))) \
+	| "\($$pkg.name) -> \(.name) (artifact \(.artifact.kinds | join(", ")))"
+
+.PHONY: pint-guard
+pint-guard:
+	@mkdir -p "$(TOP)/target"
+	@cargo tree --locked -p pint -e normal,build --prefix none > "$(TOP)/target/pint-tree.txt"
+	@if grep -En '^($(PINT_RETIRED_CRATES))' "$(TOP)/target/pint-tree.txt"; then \
+		echo "pint depends on a retired crate" >&2; exit 1; \
+	fi
+	@cut -d' ' -f1 "$(TOP)/target/pint-tree.txt" | sort -u > "$(TOP)/target/pint-crates.txt"
+	@cargo metadata --locked --format-version 1 \
+		| jq -r --rawfile crates "$(TOP)/target/pint-crates.txt" '$(PINT_BINDEPS_JQ)' \
+		> "$(TOP)/target/pint-bindeps.txt"
+	@if [ -s "$(TOP)/target/pint-bindeps.txt" ]; then \
+		cat "$(TOP)/target/pint-bindeps.txt" >&2; \
+		echo "pint must not use artifact dependencies" >&2; exit 1; \
+	fi
+	@echo "pint-guard: ok"
+
 .PHONY: check
-check: fmt clippy deny attributions test integ
+check: fmt clippy deny pint-guard attributions test integ
 
 .PHONY: build
 build: check

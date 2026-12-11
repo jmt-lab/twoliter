@@ -57,4 +57,6 @@ contract ([04](04-build-scripts.md#the-script-contract)).
 ## 5. No-bindeps guard
 
 CI fails if `cargo tree -p pint` contains any crate from the retired list
-([02](02-crate-layout.md#rules-enforced-in-ci)), or if `pint/Cargo.toml` contains `artifact`.
+([02](02-crate-layout.md#rules-enforced-in-ci)), or if any crate in that tree declares an
+artifact dependency on another. The declarations come from `cargo metadata`, so an `artifact`
+inherited through `workspace = true` counts.

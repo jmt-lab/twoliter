@@ -100,5 +100,5 @@ so the PoC transforms port directly:
 | `//kits/<vendor>/<name>` | `kit-image` source (external) or `kit` transform (local) |
 | `//packages/<name>` | `rpm` transform |
 | `//variants/<name>` (+ `/repo`, `/eif`, `/kmodkit`, `/migrations`, `/repack`) | variant transforms |
-| `//sdk-isolated`, `//sdk-open` | container environments (network off / on) |
+| `//sdk-isolated/<sdk>`, `//sdk-open/<sdk>` | container environments (network off / on), keyed by the SDK digest ([08](08-transforms.md#environments)) |
 | `//edo-source-cache/{kit-image,lookaside}` | source caches |

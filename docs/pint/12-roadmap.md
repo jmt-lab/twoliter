@@ -30,11 +30,15 @@ byte-identical (apart from known nondeterminism) before and after.
       `kit-image`, lookaside) onto the shared scripts and libraries, with no copied code
       ([08](08-transforms.md)).
 - [x] `pint build`, `fetch`, `update`, `debug`.
-- [ ] CI no-bindeps guard ([11](11-testing.md#5-no-bindeps-guard)).
+- [x] CI no-bindeps guard ([11](11-testing.md#5-no-bindeps-guard)): `make pint-guard`.
 
-- [ ] File the three edo feature requests upstream: [13](13-edo-host-mounts.md),
-      [14](14-edo-secrets.md), [15](15-edo-lock-store.md). Feature 15 blocks phase 2; 13 and 14
-      block phase 3.
+- [x] File the three edo feature requests upstream: host mounts, secrets, and a pluggable lock
+      store. The lock store blocks phase 2; host mounts and secrets block phase 3.
+      - Host mounts are on awslabs/edo `main` as
+        [`3a6c842`](https://github.com/awslabs/edo/commit/3a6c842944d20c71e8d507c0c7409308c19d87f7),
+        which pint pins, so pint bind-mounts its binary already.
+      - Secrets are on [`jmt-lab/edo` `feat/secrets`](https://github.com/jmt-lab/edo/tree/feat/secrets).
+      - The lock store is on [`jmt-lab/edo` `feat/lock`](https://github.com/jmt-lab/edo/tree/feat/lock).
 
 **Exit:** a v3 rendition of `bottlerocket-kernel-kit` builds packages and the kit from this repo,
 with output equal to the PoC's.

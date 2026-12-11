@@ -6,8 +6,13 @@ The SDK image is the base of two container environments:
 
 | Addr | Network | Used by |
 |---|---|---|
-| `//sdk-isolated` | off | rpm, kit, variant-*, eif, kmodkit, migrations, repack |
-| `//sdk-open` | on | module bundling (go/cargo vendoring) only |
+| `//sdk-isolated/<sdk>` | off | rpm, kit, variant-*, eif, kmodkit, migrations, repack |
+| `//sdk-open/<sdk>` | on | module bundling (go/cargo vendoring) only |
+
+`<sdk>` is a short token of the pinned or locked SDK digest. edo names the image it loads into
+the container runtime after the environment's address (`edo-sdk-isolated-<sdk>`) and reuses an
+image of that name without comparing contents, so the token keeps another project's, or an
+older, SDK from being reused. Until the SDK is locked the addresses have no token.
 
 These replace `unplug` and the network setup in `build.Dockerfile`. Container settings such as
 pids limit and ulimits come from `[config.container]` in an `edo.toml` overlay, as in the PoC.
@@ -18,20 +23,20 @@ inputs and reads outputs through the environment's `Vfs`.
 
 ## Transform table
 
-Each transform runs exactly one script from `build-scripts` ([04](04-build-scripts.md)) and
-satisfies that script's contract.
+Each transform runs the `build-scripts` ([04](04-build-scripts.md)) of the `build.Dockerfile`
+stage it replaces, in the same order and as the same user, and satisfies each script's contract.
 
 | Kind | Addr | Script | Tools ([03](03-multicall-tools.md)) | Source in PoC |
 |---|---|---|---|---|
-| `rpm` | `//packages/<p>` | `rpmbuild-package` | none | `src/rpm/package.rs`, reworked to call the script |
+| `rpm` | `//packages/<p>` | `rpmbuild-prepare`, `builder-group-rpm`, `rpmbuild-builddep`, `rpmbuild-package`, `rpmbuild-collect` | none | `src/rpm/package.rs`, reworked to call the scripts |
 | `bundle-modules` | `//packages/<p>/bundle/<file>` | `docker-go` / `docker-cargo` (body only) | none | new |
-| `kit` | `//kits/<v>/<k>` | `build-kit-repo` + `rpm2kit` | none | `src/kit/transform.rs`; see note |
-| `variant-repo` | `//variants/<v>/repo` | `build-kit-repo` | none | `src/variant/repo/transform.rs` |
-| `variant-image` | `//variants/<v>` | `rpm2img` (+ `imghelper`, `partyplanner`, `guest-images-helper`) | `ukisys` | `src/variant/rpm2img/mod.rs` |
+| `kit` | `//kits/<v>/<k>` | `build-kit` (runs `rpm2kit`) | none | `src/kit/transform.rs`; see note |
+| `variant-repo` | `//variants/<v>/repo` | `rpm-macros-and-bconds`, `build-metadata-rpm`, `fetch-variant-rpms` | none | `src/variant/repo/transform.rs` |
+| `variant-image` | `//variants/<v>` | `build-variant-image` (runs `rpm2img` with `imghelper`, `partyplanner`, `guest-images-helper`) | `ukisys` | `src/variant/rpm2img/mod.rs` |
 | `eif` | `//variants/<v>/eif` | `rpm2eif` / `eif2eif` (+ `eif-sign-helper`) | `eif-builder` | new |
-| `kmodkit` | `//variants/<v>/kmodkit` | `rpm2kmodkit` | none | new |
-| `migrations` | `//variants/<v>/migrations` | `rpm2migrations` | none | new |
-| `repack` | `//variants/<v>/repack` | `img2img` | `ukisys`, `eif-builder` | new |
+| `kmodkit` | `//variants/<v>/kmodkit` | `build-kmodkit` (runs `rpm2kmodkit`) | none | new |
+| `migrations` | `//variants/<v>/migrations` | `build-migrations` (runs `rpm2migrations`) | none | new |
+| `repack` | `//variants/<v>/repack` | `repack-variant-image` (runs `img2img`) | `ukisys`, `eif-builder` | new |
 | `advisory-check` | `//advisory-check` | none (host, `advisory-checker` lib) | none | `src/rpm/advisory` (to be replaced by the lib) |
 
 **Kit note:** the PoC's kit transform builds the OCI kit image in Rust, while twoliter uses
@@ -78,6 +83,10 @@ differential parity of the vendored trees.
 
 ## Variant sensitivity
 
-A variant-sensitive package lowers to one `rpm` node per distinct sensitivity key among the
-variants being built, at `//packages/<p>@<key>`. Kits and variants depend on the instance that
-matches their key. This mirrors buildsys's behavior of rebuilding per variant.
+Every package has a shared `rpm` node at `//packages/<p>`, which kits, non-sensitive dependents,
+and `pint build package` use. A variant-sensitive package also lowers to one node per distinct
+key among the variants that install it, at `//packages/<p>@<key>`. The key is the package's
+own sensitivity key, extended with `+<key>` for each dependency instance whose key differs
+(`//packages/p@aws+aws-dev` for a platform-sensitive `p` that requires a family-sensitive
+package). Variants, and keyed instances, depend on each package's instance for that variant.
+This mirrors buildsys's behavior of rebuilding per variant.
