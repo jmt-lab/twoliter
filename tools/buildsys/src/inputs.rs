@@ -164,6 +164,19 @@ impl PackageInputs {
     }
 }
 
+/// The package fields that determine a package build's inputs, independent of the manifest
+/// format they were declared in.
+#[derive(Debug, Clone, Copy)]
+pub struct PackageInputSpec<'a> {
+    /// The RPM package name; the spec is `<package_name>.spec`.
+    pub package_name: &'a str,
+    /// Whether the package signs kernel modules.
+    pub module_signing: bool,
+    pub external_files: &'a [ExternalFile],
+    /// Source groups, relative to the sources directory.
+    pub source_groups: Option<&'a [PathBuf]>,
+}
+
 /// Returns the inputs of a package build.
 ///
 /// `package_dir` is the directory holding the package's `Cargo.toml` and spec; `sources_dir` is
@@ -176,19 +189,42 @@ pub fn package_inputs(
     sources_dir: &Path,
 ) -> Result<PackageInputs> {
     let info = manifest.info();
+    let spec = PackageInputSpec {
+        // Package developer can override name of package if desired, e.g. to name package with
+        // characters invalid in Cargo crate names
+        package_name: info.package_name(),
+        module_signing: info.module_signing(),
+        external_files: info.external_files().map(Vec::as_slice).unwrap_or_default(),
+        source_groups: info.source_groups().map(Vec::as_slice),
+    };
+    package_inputs_for(
+        &spec,
+        common_inputs(root_dir, BuildType::Package),
+        package_dir,
+        sources_dir,
+    )
+}
 
+/// Returns the inputs of a package build described by `spec`, with `common` as the inputs every
+/// package build watches. See [`package_inputs`].
+pub fn package_inputs_for(
+    spec: &PackageInputSpec<'_>,
+    common: CommonInputs,
+    package_dir: &Path,
+    sources_dir: &Path,
+) -> Result<PackageInputs> {
     // Every key gets a new path, so this reruns the build whenever the key changes.
-    let module_signing_env = info.module_signing().then_some(MODULE_SIGNING_KEY_ENV);
+    let module_signing_env = spec.module_signing.then_some(MODULE_SIGNING_KEY_ENV);
 
     let mut bundle_outputs = Vec::new();
-    for f in info.external_files().into_iter().flatten() {
+    for f in spec.external_files {
         if f.bundle_modules.as_ref().is_some_and(|m| !m.is_empty()) {
             let name = lookaside::external_file_name(f).context(ExternalFileNameSnafu)?;
             bundle_outputs.push(bundle_output_path(f, &name));
         }
     }
 
-    let source_group_files = match info.source_groups() {
+    let source_group_files = match spec.source_groups {
         Some(groups) => {
             let dirs = groups
                 .iter()
@@ -199,17 +235,15 @@ pub fn package_inputs(
         None => Vec::new(),
     };
 
-    // Package developer can override name of package if desired, e.g. to name package with
-    // characters invalid in Cargo crate names
-    let spec = PathBuf::from(format!("{}.spec", info.package_name()));
-    let spec_info = SpecInfo::new(package_dir.join(&spec)).context(SpecSnafu)?;
+    let spec_file = PathBuf::from(format!("{}.spec", spec.package_name));
+    let spec_info = SpecInfo::new(package_dir.join(&spec_file)).context(SpecSnafu)?;
 
     Ok(PackageInputs {
-        common: common_inputs(root_dir, BuildType::Package),
+        common,
         module_signing_env,
         bundle_outputs,
         source_group_files,
-        spec,
+        spec: spec_file,
         spec_sources: spec_info.sources,
         spec_patches: spec_info.patches,
     })

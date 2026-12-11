@@ -11,7 +11,9 @@ build = "build.rs"
 # needs a newer major than the workspace, it declares the version here (D6).
 [dependencies]
 async-trait.workspace = true
+bottlerocket-variant = { version = "0.1", path = "../tools/bottlerocket-variant" }
 build-scripts = { version = "0.1", path = "../tools/build-scripts" }
+buildsys = { version = "0.1", path = "../tools/buildsys", default-features = false }
 clap = { workspace = true, features = ["derive"] }
 edo = { version = "0.1", git = "https://github.com/awslabs/edo.git", rev = "39f0262fcebc159bd49d37c4a657dacfd9d26581" }
 edo-core = { version = "0.1", git = "https://github.com/awslabs/edo.git", rev = "39f0262fcebc159bd49d37c4a657dacfd9d26581" }
@@ -19,6 +21,7 @@ eif-builder = { version = "0.1", path = "../tools/eif-builder" }
 hex.workspace = true
 object.workspace = true
 pcrsys = { version = "0.1", path = "../tools/pcrsys" }
+semver = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2_0_11.workspace = true

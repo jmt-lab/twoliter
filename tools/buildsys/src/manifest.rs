@@ -678,47 +678,7 @@ impl ManifestInfo {
 
     /// Convenience method to return the enabled image features for this variant.
     pub fn image_features(&self) -> Option<HashSet<ImageFeature>> {
-        let variant = self.build_variant()?;
-        // If the user explicitly enabled `standalone-image`, drop the silent
-        // defaults for `in-place-updates` and `host-containers` since they
-        // are incompatible with the stripped-down image. An explicit
-        // `in-place-updates = true` is still rejected later by the validator.
-        //
-        // `image-format = "eif"` is treated the same as `standalone-image =
-        // true` for seeding purposes: an EIF is inherently a stripped-down
-        // single-bank image, so shipping the second bank / host-containers /
-        // BOTTLEROCKET-DATA subsystems by default only invites silent
-        // misconfiguration when the Dockerfile drops those flags on the way
-        // to `rpm2eif`. The validator will still reject an *explicit*
-        // conflicting feature set with a clear error.
-        let standalone_image_explicitly_enabled = variant
-            .image_features
-            .as_ref()
-            .and_then(|m| m.get(&ImageFeature::StandaloneImage))
-            .copied()
-            .unwrap_or(false);
-        let is_eif = matches!(variant.image_format, Some(ImageFormat::Eif));
-        let mut features = if standalone_image_explicitly_enabled || is_eif {
-            HashSet::from([
-                ImageFeature::StandaloneImage,
-                ImageFeature::ExternalKmodDevelopment,
-            ])
-        } else {
-            HashSet::from([
-                ImageFeature::InPlaceUpdates,
-                ImageFeature::HostContainers,
-                ImageFeature::ExternalKmodDevelopment,
-            ])
-        };
-        if let Some(image_features) = &variant.image_features {
-            for (feature, enabled) in image_features.iter() {
-                if *enabled {
-                    features.insert(*feature);
-                } else {
-                    features.remove(feature);
-                }
-            }
-        }
+        let features = self.build_variant()?.resolved_image_features();
         for experiment in EXPERIMENTAL_IMAGE_FEATURES {
             if features.contains(experiment) {
                 println!("cargo:warning=Image feature {experiment} is experimental; use at your own risk!");
@@ -1020,7 +980,7 @@ pub struct BuildKit {
     pub vendor: String,
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[serde(untagged)]
 pub enum VariantSensitivity {
@@ -1028,7 +988,7 @@ pub enum VariantSensitivity {
     Specific(SensitivityType),
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum SensitivityType {
     Platform,
@@ -1091,34 +1051,139 @@ where
 /// [build-dependencies]
 /// inner-variant = { path = "../inner-variant" }
 /// ```
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Serialize, Debug, Clone, Default, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub struct BuildVariant {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub included_packages: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub image_format: Option<ImageFormat>,
     #[serde(default)]
     pub image_layout: ImageLayout,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_sorted_arches"
+    )]
     pub supported_arches: Option<HashSet<SupportedArch>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub kernel_parameters: Option<Vec<String>>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_sorted_features"
+    )]
     pub image_features: Option<HashMap<ImageFeature, bool>>,
-    #[serde(default, deserialize_with = "deserialize_u16_hex_or_int")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_u16_hex_or_int",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub eif_pcie_flags: Option<u16>,
     /// x86_64 kernel image format that `rpm2eif` embeds in the EIF kernel
     /// section. Forwarded as the `EIF_KERNEL_FORMAT` build-arg; empty when
     /// unset, in which case `rpm2eif` applies its default
     /// ([`EifKernelFormat::Bzimage`]). Ignored on aarch64 and on non-EIF
     /// variants.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eif_kernel_format: Option<EifKernelFormat>,
     /// Map of guest variant crate name -> absolute install path in this variant's root
     /// filesystem.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub guest_images: Option<BTreeMap<String, PathBuf>>,
     // Variant attribute overrides
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub family: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub flavor: Option<String>,
+}
+
+impl BuildVariant {
+    /// Returns the variant's image features: the defaults for its kind of image, with the
+    /// manifest's `image-features` toggles applied.
+    ///
+    /// A full image defaults to `in-place-updates`, `host-containers`, and
+    /// `external-kmod-development`. An image that explicitly enables `standalone-image`, or uses
+    /// `image-format = "eif"`, defaults to `standalone-image` and `external-kmod-development`
+    /// instead.
+    pub fn resolved_image_features(&self) -> HashSet<ImageFeature> {
+        // If the user explicitly enabled `standalone-image`, drop the silent
+        // defaults for `in-place-updates` and `host-containers` since they
+        // are incompatible with the stripped-down image. An explicit
+        // `in-place-updates = true` is still rejected later by the validator.
+        //
+        // `image-format = "eif"` is treated the same as `standalone-image =
+        // true` for seeding purposes: an EIF is inherently a stripped-down
+        // single-bank image, so shipping the second bank / host-containers /
+        // BOTTLEROCKET-DATA subsystems by default only invites silent
+        // misconfiguration when the Dockerfile drops those flags on the way
+        // to `rpm2eif`. The validator will still reject an *explicit*
+        // conflicting feature set with a clear error.
+        let standalone_image_explicitly_enabled = self
+            .image_features
+            .as_ref()
+            .and_then(|m| m.get(&ImageFeature::StandaloneImage))
+            .copied()
+            .unwrap_or(false);
+        let is_eif = matches!(self.image_format, Some(ImageFormat::Eif));
+        let mut features = if standalone_image_explicitly_enabled || is_eif {
+            HashSet::from([
+                ImageFeature::StandaloneImage,
+                ImageFeature::ExternalKmodDevelopment,
+            ])
+        } else {
+            HashSet::from([
+                ImageFeature::InPlaceUpdates,
+                ImageFeature::HostContainers,
+                ImageFeature::ExternalKmodDevelopment,
+            ])
+        };
+        if let Some(image_features) = &self.image_features {
+            for (feature, enabled) in image_features.iter() {
+                if *enabled {
+                    features.insert(*feature);
+                } else {
+                    features.remove(feature);
+                }
+            }
+        }
+        features
+    }
+}
+
+fn serialize_sorted_arches<S>(
+    arches: &Option<HashSet<SupportedArch>>,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    let mut sorted: Vec<String> = arches
+        .iter()
+        .flatten()
+        .map(|arch| arch.to_string())
+        .collect();
+    sorted.sort();
+    sorted.serialize(serializer)
+}
+
+fn serialize_sorted_features<S>(
+    features: &Option<HashMap<ImageFeature, bool>>,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    let sorted: BTreeMap<&'static str, bool> = features
+        .iter()
+        .flatten()
+        .map(|(feature, enabled)| (feature.as_manifest_key(), *enabled))
+        .collect();
+    sorted.serialize(serializer)
 }
 
 /// The image format for a variant, i.e. `image-format` in the manifest.
@@ -1143,7 +1208,7 @@ pub struct BuildVariant {
 /// configuration loaders. The `yes`/`no` spelling must not leak into the
 /// runtime file. See `tools/build-scripts/scripts/rpm2img` and
 /// `tools/build-scripts/scripts/rpm2eif` for the writers.
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ImageFormat {
     Eif,
@@ -1167,7 +1232,7 @@ impl ImageFormat {
 
 /// x86_64 kernel image format that `rpm2eif` embeds in the EIF kernel
 /// section. TOML values `"bzimage"` and `"vmlinux"`.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum EifKernelFormat {
     /// Compressed `vmlinuz` embedded verbatim
@@ -1187,9 +1252,16 @@ impl EifKernelFormat {
     }
 }
 
-#[derive(Deserialize, Debug, Copy, Clone)]
+#[derive(Deserialize, Serialize, Debug, Copy, Clone, PartialEq, Eq)]
 /// Constrain specified image sizes to a plausible range, from 0 - 65535 GiB.
 pub struct ImageSize(u16);
+
+impl ImageSize {
+    /// The size in GiB.
+    pub fn gib(&self) -> u16 {
+        self.0
+    }
+}
 
 impl Display for ImageSize {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -1197,7 +1269,7 @@ impl Display for ImageSize {
     }
 }
 
-#[derive(Deserialize, Debug, Copy, Clone)]
+#[derive(Deserialize, Serialize, Debug, Copy, Clone, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 /// Image layout settings as deserialized from a variant manifest.
 ///
@@ -1209,7 +1281,11 @@ pub struct ImageLayout {
     /// Raw value as it appeared (or did not appear) in the manifest. Use
     /// [`ImageLayout::os_image_size_gib`] to read the resolved value, which
     /// substitutes the appropriate default when this is `None`.
-    #[serde(default, rename = "os-image-size-gib")]
+    #[serde(
+        default,
+        rename = "os-image-size-gib",
+        skip_serializing_if = "Option::is_none"
+    )]
     os_image_size_gib: Option<ImageSize>,
     #[serde(default = "ImageLayout::default_data_image_size_gib")]
     pub data_image_size_gib: ImageSize,
@@ -1253,6 +1329,11 @@ impl ImageLayout {
         self.os_image_size_gib.is_some()
     }
 
+    /// Returns the publish image size hint.
+    pub fn publish_image_size_hint_gib(&self) -> ImageSize {
+        self.publish_image_size_hint_gib
+    }
+
     // At publish time we will need specific sizes for the OS image and the (optional) data image.
     // The sizes returned by this function depend on the image layout, and whether the publish
     // image hint is larger than the required minimum size.
@@ -1289,7 +1370,7 @@ impl Default for ImageLayout {
     }
 }
 
-#[derive(Deserialize, Debug, Copy, Clone)]
+#[derive(Deserialize, Serialize, Debug, Copy, Clone, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum PartitionPlan {
     Split,
@@ -1584,25 +1665,55 @@ pub fn validate_image_features(
     Ok(())
 }
 
+const IMAGE_FEATURE_KEYS: &[(ImageFeature, &str)] = &[
+    (ImageFeature::GrubSetPrivateVar, "grub-set-private-var"),
+    (ImageFeature::SystemdNetworkd, "systemd-networkd"),
+    (ImageFeature::XfsDataPartition, "xfs-data-partition"),
+    (ImageFeature::ErofsRootPartition, "erofs-root-partition"),
+    (ImageFeature::UefiSecureBoot, "uefi-secure-boot"),
+    (ImageFeature::Fips, "fips"),
+    (ImageFeature::InPlaceUpdates, "in-place-updates"),
+    (ImageFeature::HostContainers, "host-containers"),
+    (
+        ImageFeature::ExternalKmodDevelopment,
+        "external-kmod-development",
+    ),
+    (ImageFeature::EncryptedStorage, "encrypted-storage"),
+    (
+        ImageFeature::EphemeralEncryptionKeys,
+        "ephemeral-encryption-keys",
+    ),
+    (ImageFeature::StandaloneImage, "standalone-image"),
+    (ImageFeature::NvidiaDualBranch, "nvidia-dual-branch"),
+];
+
+impl ImageFeature {
+    /// The kebab-case key the feature has in a manifest, e.g. `standalone-image`.
+    pub fn as_manifest_key(&self) -> &'static str {
+        IMAGE_FEATURE_KEYS
+            .iter()
+            .find(|(feature, _)| feature == self)
+            .map(|(_, key)| *key)
+            .expect("every image feature has a manifest key")
+    }
+}
+
 impl TryFrom<String> for ImageFeature {
     type Error = Error;
     fn try_from(s: String) -> Result<Self> {
-        match s.as_str() {
-            "grub-set-private-var" => Ok(ImageFeature::GrubSetPrivateVar),
-            "systemd-networkd" => Ok(ImageFeature::SystemdNetworkd),
-            "xfs-data-partition" => Ok(ImageFeature::XfsDataPartition),
-            "erofs-root-partition" => Ok(ImageFeature::ErofsRootPartition),
-            "uefi-secure-boot" => Ok(ImageFeature::UefiSecureBoot),
-            "fips" => Ok(ImageFeature::Fips),
-            "in-place-updates" => Ok(ImageFeature::InPlaceUpdates),
-            "host-containers" => Ok(ImageFeature::HostContainers),
-            "external-kmod-development" => Ok(ImageFeature::ExternalKmodDevelopment),
-            "encrypted-storage" => Ok(ImageFeature::EncryptedStorage),
-            "ephemeral-encryption-keys" => Ok(ImageFeature::EphemeralEncryptionKeys),
-            "standalone-image" => Ok(ImageFeature::StandaloneImage),
-            "nvidia-dual-branch" => Ok(ImageFeature::NvidiaDualBranch),
-            _ => error::ParseImageFeatureSnafu { what: s }.fail()?,
+        match IMAGE_FEATURE_KEYS.iter().find(|(_, key)| *key == s) {
+            Some((feature, _)) => Ok(*feature),
+            None => error::ParseImageFeatureSnafu { what: s }.fail()?,
         }
+    }
+}
+
+impl Serialize for ImageFeature {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_manifest_key())
     }
 }
 
@@ -1652,22 +1763,27 @@ impl fmt::Display for ImageFeature {
     }
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum BundleModule {
     Go,
     Rust,
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub struct ExternalFile {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
     pub sha512: String,
     pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub force_upstream: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub bundle_modules: Option<Vec<BundleModule>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub bundle_root_path: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub bundle_output_path: Option<PathBuf>,
 }
 

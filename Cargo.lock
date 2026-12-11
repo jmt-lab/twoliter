@@ -4548,7 +4548,9 @@ name = "pint"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "bottlerocket-variant",
  "build-scripts",
+ "buildsys",
  "clap",
  "edo",
  "edo-core",
@@ -4556,6 +4558,7 @@ dependencies = [
  "hex",
  "object 0.39.1",
  "pcrsys",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.11.0",

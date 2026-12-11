@@ -1,12 +1,16 @@
 //! pint: the Bottlerocket build tool built on edo (docs/pint).
 //!
 //! * [`cli`]: the `pint` command line
+//! * [`model`]: `ProjectModel`, the format-independent project description
+//! * [`lower`]: lowering the model to an edo schema
 //! * [`tools`]: the multicall tool table and container staging
 
 pub mod cli;
 pub mod error;
 #[doc(hidden)]
 pub mod fingerprint;
+pub mod lower;
+pub mod model;
 pub mod tools;
 
 pub use error::{Error, Result};

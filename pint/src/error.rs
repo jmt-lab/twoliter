@@ -8,6 +8,14 @@ pub enum Error {
     #[snafu(transparent)]
     Tools { source: crate::tools::stage::Error },
 
+    #[snafu(display("invalid project: {source}"))]
+    Validation {
+        source: crate::model::ValidationError,
+    },
+
+    #[snafu(display("failed to lower the project to edo: {source}"))]
+    Lower { source: crate::lower::Error },
+
     #[snafu(display("failed to start the async runtime: {source}"))]
     Runtime { source: std::io::Error },
 }
