@@ -1,0 +1,2 @@
+[package]
+kits = ["extra-1-kit", "extra-2-kit"]

@@ -9,6 +9,7 @@ pub mod cli;
 pub mod error;
 #[doc(hidden)]
 pub mod fingerprint;
+pub mod load;
 pub mod lower;
 pub mod model;
 pub mod tools;

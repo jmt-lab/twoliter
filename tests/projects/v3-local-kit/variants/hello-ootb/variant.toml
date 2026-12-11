@@ -1,0 +1,10 @@
+# `uefi-secure-boot` is left out: it needs sbkeys, which pint supports from phase 3.
+[variant]
+included-packages = ["pkg-e"]
+kernel-parameters = []
+kits = ["extra-3-kit"]
+
+[variant.image-features]
+grub-set-private-var = true
+xfs-data-partition = true
+systemd-networkd = true

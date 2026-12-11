@@ -1,0 +1,3 @@
+[package]
+kits = ["core-kit"]
+depends = ["pkg-f"]

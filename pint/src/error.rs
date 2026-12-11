@@ -8,6 +8,9 @@ pub enum Error {
     #[snafu(transparent)]
     Tools { source: crate::tools::stage::Error },
 
+    #[snafu(transparent)]
+    Load { source: crate::load::Error },
+
     #[snafu(display("invalid project: {source}"))]
     Validation {
         source: crate::model::ValidationError,

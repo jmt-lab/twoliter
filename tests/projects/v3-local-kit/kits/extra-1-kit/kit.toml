@@ -1,0 +1,3 @@
+[kit]
+kits = ["core-kit"]
+packages = ["pkg-b", "pkg-d"]

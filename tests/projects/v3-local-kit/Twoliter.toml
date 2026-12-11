@@ -1,0 +1,16 @@
+# A schema-version 3 rendition of `tests/projects/local-kit`.
+schema-version = 3
+release-version = "1.0.0"
+project-vendor = "bottlerocket"
+
+[sdk]
+name = "bottlerocket-sdk"
+vendor = "bottlerocket"
+version = "0.66.0"
+
+[vendor.bottlerocket]
+# Fixed by `Twoliter.override.toml`, which this project relies on.
+registry = "this-definitely-wont-resolve/bottlerocket"
+
+[lookaside]
+url = "https://cache.bottlerocket.aws"

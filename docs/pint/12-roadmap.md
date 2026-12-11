@@ -25,7 +25,7 @@ byte-identical (apart from known nondeterminism) before and after.
       `TOOLS_FINGERPRINT`, and the static-binary preflight ([02](02-crate-layout.md),
       [03](03-multicall-tools.md)).
 - [x] `ProjectModel`, validation, and lowering to edo ([05](05-project-model.md)).
-- [ ] v3 loader ([07](07-schema-v3.md)).
+- [x] v3 loader ([07](07-schema-v3.md)).
 - [ ] Port the PoC transforms and sources (`rpm`, `kit`, `variant-repo`, `variant-image`,
       `kit-image`, lookaside) onto the shared scripts and libraries, with no copied code
       ([08](08-transforms.md)).

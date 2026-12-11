@@ -168,8 +168,10 @@ impl PackageInputs {
 /// format they were declared in.
 #[derive(Debug, Clone, Copy)]
 pub struct PackageInputSpec<'a> {
-    /// The RPM package name; the spec is `<package_name>.spec`.
+    /// The RPM package name; the spec is `<package_name>.spec` unless `spec_file` is set.
     pub package_name: &'a str,
+    /// The spec, relative to the package directory, when it is not `<package_name>.spec`.
+    pub spec_file: Option<&'a Path>,
     /// Whether the package signs kernel modules.
     pub module_signing: bool,
     pub external_files: &'a [ExternalFile],
@@ -193,6 +195,7 @@ pub fn package_inputs(
         // Package developer can override name of package if desired, e.g. to name package with
         // characters invalid in Cargo crate names
         package_name: info.package_name(),
+        spec_file: None,
         module_signing: info.module_signing(),
         external_files: info.external_files().map(Vec::as_slice).unwrap_or_default(),
         source_groups: info.source_groups().map(Vec::as_slice),
@@ -235,7 +238,10 @@ pub fn package_inputs_for(
         None => Vec::new(),
     };
 
-    let spec_file = PathBuf::from(format!("{}.spec", spec.package_name));
+    let spec_file = spec
+        .spec_file
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(format!("{}.spec", spec.package_name)));
     let spec_info = SpecInfo::new(package_dir.join(&spec_file)).context(SpecSnafu)?;
 
     Ok(PackageInputs {

@@ -1,0 +1,2 @@
+[vendor.bottlerocket]
+registry = "public.ecr.aws/bottlerocket"

@@ -1,0 +1,4 @@
+[kit]
+kits = ["extra-1-kit", "extra-2-kit"]
+# pkg-f is also shipped because pkg-g requires it.
+packages = ["pkg-e", "pkg-g"]

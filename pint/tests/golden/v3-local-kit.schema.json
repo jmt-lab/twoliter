@@ -1,0 +1,774 @@
+{
+  "schema-version": "1",
+  "config": {
+    "container": {
+      "pids_limit": -1,
+      "ulimits": [
+        "nproc=65535:65535",
+        "nofile=524288:524288"
+      ]
+    }
+  },
+  "cache": {
+    "source": {},
+    "build": null,
+    "output": null
+  },
+  "environment": {
+    "//sdk-isolated": {
+      "kind": "container",
+      "environment": null,
+      "source": {
+        "default": [
+          "//bottlerocket-sdk"
+        ]
+      },
+      "user": "root"
+    },
+    "//sdk-open": {
+      "kind": "container",
+      "environment": null,
+      "source": {
+        "default": [
+          "//bottlerocket-sdk"
+        ]
+      },
+      "network": true,
+      "user": "root"
+    }
+  },
+  "source": {
+    "//packages/pkg-a-1.27/src": {
+      "kind": "local",
+      "environment": null,
+      "source": null,
+      "out": ".",
+      "path": "$ROOT/packages/pkg-a-1.27"
+    },
+    "//packages/pkg-b/src": {
+      "kind": "local",
+      "environment": null,
+      "source": null,
+      "out": ".",
+      "path": "$ROOT/packages/pkg-b"
+    },
+    "//packages/pkg-c/src": {
+      "kind": "local",
+      "environment": null,
+      "source": null,
+      "out": ".",
+      "path": "$ROOT/packages/pkg-c"
+    },
+    "//packages/pkg-d/src": {
+      "kind": "local",
+      "environment": null,
+      "source": null,
+      "out": ".",
+      "path": "$ROOT/packages/pkg-d"
+    },
+    "//packages/pkg-e/src": {
+      "kind": "local",
+      "environment": null,
+      "source": null,
+      "out": ".",
+      "path": "$ROOT/packages/pkg-e"
+    },
+    "//packages/pkg-f/src": {
+      "kind": "local",
+      "environment": null,
+      "source": null,
+      "out": ".",
+      "path": "$ROOT/packages/pkg-f"
+    },
+    "//packages/pkg-g/src": {
+      "kind": "local",
+      "environment": null,
+      "source": null,
+      "out": ".",
+      "path": "$ROOT/packages/pkg-g"
+    }
+  },
+  "transform": {
+    "//kits/bottlerocket/core-kit": {
+      "kind": "kit",
+      "environment": "//sdk-isolated",
+      "source": {},
+      "external-kits": [],
+      "kit": {
+        "dir": "kits/core-kit",
+        "kits": [],
+        "name": "core-kit",
+        "packages": [
+          "pkg-a-1.27"
+        ],
+        "vendor": "bottlerocket"
+      },
+      "local-kits": [],
+      "packages": [
+        {
+          "addr": "//packages/pkg-a-1.27",
+          "name": "pkg-a-1.27"
+        }
+      ],
+      "project": {
+        "project-vendor": "bottlerocket",
+        "release-version": "1.0.0",
+        "sdk": {
+          "name": "bottlerocket-sdk",
+          "vendor": "bottlerocket",
+          "version": "^0.66.0"
+        }
+      }
+    },
+    "//kits/bottlerocket/extra-1-kit": {
+      "kind": "kit",
+      "environment": "//sdk-isolated",
+      "source": {},
+      "external-kits": [],
+      "kit": {
+        "dir": "kits/extra-1-kit",
+        "kits": [
+          "core-kit"
+        ],
+        "name": "extra-1-kit",
+        "packages": [
+          "pkg-b",
+          "pkg-d"
+        ],
+        "vendor": "bottlerocket"
+      },
+      "local-kits": [
+        {
+          "addr": "//kits/bottlerocket/core-kit",
+          "name": "core-kit"
+        }
+      ],
+      "packages": [
+        {
+          "addr": "//packages/pkg-b",
+          "name": "pkg-b"
+        },
+        {
+          "addr": "//packages/pkg-d",
+          "name": "pkg-d"
+        }
+      ],
+      "project": {
+        "project-vendor": "bottlerocket",
+        "release-version": "1.0.0",
+        "sdk": {
+          "name": "bottlerocket-sdk",
+          "vendor": "bottlerocket",
+          "version": "^0.66.0"
+        }
+      }
+    },
+    "//kits/bottlerocket/extra-2-kit": {
+      "kind": "kit",
+      "environment": "//sdk-isolated",
+      "source": {},
+      "external-kits": [],
+      "kit": {
+        "dir": "kits/extra-2-kit",
+        "kits": [
+          "core-kit"
+        ],
+        "name": "extra-2-kit",
+        "packages": [
+          "pkg-c"
+        ],
+        "vendor": "bottlerocket"
+      },
+      "local-kits": [
+        {
+          "addr": "//kits/bottlerocket/core-kit",
+          "name": "core-kit"
+        }
+      ],
+      "packages": [
+        {
+          "addr": "//packages/pkg-c",
+          "name": "pkg-c"
+        }
+      ],
+      "project": {
+        "project-vendor": "bottlerocket",
+        "release-version": "1.0.0",
+        "sdk": {
+          "name": "bottlerocket-sdk",
+          "vendor": "bottlerocket",
+          "version": "^0.66.0"
+        }
+      }
+    },
+    "//kits/bottlerocket/extra-3-kit": {
+      "kind": "kit",
+      "environment": "//sdk-isolated",
+      "source": {},
+      "external-kits": [],
+      "kit": {
+        "dir": "kits/extra-3-kit",
+        "kits": [
+          "extra-1-kit",
+          "extra-2-kit"
+        ],
+        "name": "extra-3-kit",
+        "packages": [
+          "pkg-e",
+          "pkg-g"
+        ],
+        "vendor": "bottlerocket"
+      },
+      "local-kits": [
+        {
+          "addr": "//kits/bottlerocket/core-kit",
+          "name": "core-kit"
+        },
+        {
+          "addr": "//kits/bottlerocket/extra-1-kit",
+          "name": "extra-1-kit"
+        },
+        {
+          "addr": "//kits/bottlerocket/extra-2-kit",
+          "name": "extra-2-kit"
+        }
+      ],
+      "packages": [
+        {
+          "addr": "//packages/pkg-e",
+          "name": "pkg-e"
+        },
+        {
+          "addr": "//packages/pkg-f",
+          "name": "pkg-f"
+        },
+        {
+          "addr": "//packages/pkg-g",
+          "name": "pkg-g"
+        }
+      ],
+      "project": {
+        "project-vendor": "bottlerocket",
+        "release-version": "1.0.0",
+        "sdk": {
+          "name": "bottlerocket-sdk",
+          "vendor": "bottlerocket",
+          "version": "^0.66.0"
+        }
+      }
+    },
+    "//packages/pkg-a-1.27": {
+      "kind": "rpm",
+      "environment": "//sdk-isolated",
+      "source": {
+        "package": [
+          "//packages/pkg-a-1.27/src"
+        ]
+      },
+      "depends": [],
+      "external-kits": [],
+      "local-kits": [],
+      "package": {
+        "depends": [],
+        "dir": "packages/pkg-a-1.27",
+        "external-files": [],
+        "inputs": {
+          "files": [
+            "packages/pkg-a-1.27/package.toml",
+            "packages/pkg-a-1.27/pkg-a-1.27.spec",
+            "packages/pkg-a-1.27/pkg-a.txt"
+          ]
+        },
+        "kits": [],
+        "module-signing": false,
+        "name": "pkg-a-1.27",
+        "package-features": [],
+        "releases-url": null,
+        "rpm-name": "pkg-a-1.27",
+        "source-groups": [],
+        "spec": "pkg-a-1.27.spec",
+        "variant-sensitive": null
+      },
+      "project": {
+        "project-vendor": "bottlerocket",
+        "release-version": "1.0.0",
+        "sdk": {
+          "name": "bottlerocket-sdk",
+          "vendor": "bottlerocket",
+          "version": "^0.66.0"
+        }
+      },
+      "sensitivity-key": null,
+      "vendored": null
+    },
+    "//packages/pkg-b": {
+      "kind": "rpm",
+      "environment": "//sdk-isolated",
+      "source": {
+        "package": [
+          "//packages/pkg-b/src"
+        ]
+      },
+      "depends": [],
+      "external-kits": [],
+      "local-kits": [
+        {
+          "addr": "//kits/bottlerocket/core-kit",
+          "name": "core-kit"
+        }
+      ],
+      "package": {
+        "depends": [],
+        "dir": "packages/pkg-b",
+        "external-files": [],
+        "inputs": {
+          "files": [
+            "packages/pkg-b/package.toml",
+            "packages/pkg-b/pkg-b.spec",
+            "packages/pkg-b/pkg-b.txt"
+          ]
+        },
+        "kits": [
+          "core-kit"
+        ],
+        "module-signing": false,
+        "name": "pkg-b",
+        "package-features": [],
+        "releases-url": null,
+        "rpm-name": "pkg-b",
+        "source-groups": [],
+        "spec": "pkg-b.spec",
+        "variant-sensitive": null
+      },
+      "project": {
+        "project-vendor": "bottlerocket",
+        "release-version": "1.0.0",
+        "sdk": {
+          "name": "bottlerocket-sdk",
+          "vendor": "bottlerocket",
+          "version": "^0.66.0"
+        }
+      },
+      "sensitivity-key": null,
+      "vendored": null
+    },
+    "//packages/pkg-c": {
+      "kind": "rpm",
+      "environment": "//sdk-isolated",
+      "source": {
+        "package": [
+          "//packages/pkg-c/src"
+        ]
+      },
+      "depends": [],
+      "external-kits": [],
+      "local-kits": [
+        {
+          "addr": "//kits/bottlerocket/core-kit",
+          "name": "core-kit"
+        }
+      ],
+      "package": {
+        "depends": [],
+        "dir": "packages/pkg-c",
+        "external-files": [],
+        "inputs": {
+          "files": [
+            "packages/pkg-c/package.toml",
+            "packages/pkg-c/pkg-c.spec",
+            "packages/pkg-c/pkg-c.txt"
+          ]
+        },
+        "kits": [
+          "core-kit"
+        ],
+        "module-signing": false,
+        "name": "pkg-c",
+        "package-features": [],
+        "releases-url": null,
+        "rpm-name": "pkg-c",
+        "source-groups": [],
+        "spec": "pkg-c.spec",
+        "variant-sensitive": null
+      },
+      "project": {
+        "project-vendor": "bottlerocket",
+        "release-version": "1.0.0",
+        "sdk": {
+          "name": "bottlerocket-sdk",
+          "vendor": "bottlerocket",
+          "version": "^0.66.0"
+        }
+      },
+      "sensitivity-key": null,
+      "vendored": null
+    },
+    "//packages/pkg-d": {
+      "kind": "rpm",
+      "environment": "//sdk-isolated",
+      "source": {
+        "package": [
+          "//packages/pkg-d/src"
+        ]
+      },
+      "depends": [],
+      "external-kits": [],
+      "local-kits": [
+        {
+          "addr": "//kits/bottlerocket/core-kit",
+          "name": "core-kit"
+        }
+      ],
+      "package": {
+        "depends": [],
+        "dir": "packages/pkg-d",
+        "external-files": [],
+        "inputs": {
+          "files": [
+            "packages/pkg-d/package.toml",
+            "packages/pkg-d/pkg-d.spec",
+            "packages/pkg-d/pkg-d.txt"
+          ]
+        },
+        "kits": [
+          "core-kit"
+        ],
+        "module-signing": false,
+        "name": "pkg-d",
+        "package-features": [],
+        "releases-url": null,
+        "rpm-name": "pkg-d",
+        "source-groups": [],
+        "spec": "pkg-d.spec",
+        "variant-sensitive": null
+      },
+      "project": {
+        "project-vendor": "bottlerocket",
+        "release-version": "1.0.0",
+        "sdk": {
+          "name": "bottlerocket-sdk",
+          "vendor": "bottlerocket",
+          "version": "^0.66.0"
+        }
+      },
+      "sensitivity-key": null,
+      "vendored": null
+    },
+    "//packages/pkg-e": {
+      "kind": "rpm",
+      "environment": "//sdk-isolated",
+      "source": {
+        "package": [
+          "//packages/pkg-e/src"
+        ]
+      },
+      "depends": [],
+      "external-kits": [],
+      "local-kits": [
+        {
+          "addr": "//kits/bottlerocket/core-kit",
+          "name": "core-kit"
+        },
+        {
+          "addr": "//kits/bottlerocket/extra-1-kit",
+          "name": "extra-1-kit"
+        },
+        {
+          "addr": "//kits/bottlerocket/extra-2-kit",
+          "name": "extra-2-kit"
+        }
+      ],
+      "package": {
+        "depends": [],
+        "dir": "packages/pkg-e",
+        "external-files": [],
+        "inputs": {
+          "files": [
+            "packages/pkg-e/package.toml",
+            "packages/pkg-e/pkg-e.spec",
+            "packages/pkg-e/pkg-e.txt"
+          ]
+        },
+        "kits": [
+          "extra-1-kit",
+          "extra-2-kit"
+        ],
+        "module-signing": false,
+        "name": "pkg-e",
+        "package-features": [],
+        "releases-url": null,
+        "rpm-name": "pkg-e",
+        "source-groups": [],
+        "spec": "pkg-e.spec",
+        "variant-sensitive": null
+      },
+      "project": {
+        "project-vendor": "bottlerocket",
+        "release-version": "1.0.0",
+        "sdk": {
+          "name": "bottlerocket-sdk",
+          "vendor": "bottlerocket",
+          "version": "^0.66.0"
+        }
+      },
+      "sensitivity-key": null,
+      "vendored": null
+    },
+    "//packages/pkg-f": {
+      "kind": "rpm",
+      "environment": "//sdk-isolated",
+      "source": {
+        "package": [
+          "//packages/pkg-f/src"
+        ]
+      },
+      "depends": [],
+      "external-kits": [],
+      "local-kits": [
+        {
+          "addr": "//kits/bottlerocket/core-kit",
+          "name": "core-kit"
+        }
+      ],
+      "package": {
+        "depends": [],
+        "dir": "packages/pkg-f",
+        "external-files": [],
+        "inputs": {
+          "files": [
+            "packages/pkg-f/package.toml",
+            "packages/pkg-f/pkg-f.spec",
+            "packages/pkg-f/pkg-f.txt"
+          ]
+        },
+        "kits": [
+          "core-kit"
+        ],
+        "module-signing": false,
+        "name": "pkg-f",
+        "package-features": [],
+        "releases-url": null,
+        "rpm-name": "pkg-f",
+        "source-groups": [],
+        "spec": "pkg-f.spec",
+        "variant-sensitive": null
+      },
+      "project": {
+        "project-vendor": "bottlerocket",
+        "release-version": "1.0.0",
+        "sdk": {
+          "name": "bottlerocket-sdk",
+          "vendor": "bottlerocket",
+          "version": "^0.66.0"
+        }
+      },
+      "sensitivity-key": null,
+      "vendored": null
+    },
+    "//packages/pkg-g": {
+      "kind": "rpm",
+      "environment": "//sdk-isolated",
+      "source": {
+        "package": [
+          "//packages/pkg-g/src"
+        ]
+      },
+      "depends": [
+        {
+          "addr": "//packages/pkg-f",
+          "name": "pkg-f"
+        }
+      ],
+      "external-kits": [],
+      "local-kits": [
+        {
+          "addr": "//kits/bottlerocket/core-kit",
+          "name": "core-kit"
+        }
+      ],
+      "package": {
+        "depends": [
+          "pkg-f"
+        ],
+        "dir": "packages/pkg-g",
+        "external-files": [],
+        "inputs": {
+          "files": [
+            "packages/pkg-g/package.toml",
+            "packages/pkg-g/pkg-g.spec",
+            "packages/pkg-g/pkg-g.txt"
+          ]
+        },
+        "kits": [
+          "core-kit"
+        ],
+        "module-signing": false,
+        "name": "pkg-g",
+        "package-features": [],
+        "releases-url": null,
+        "rpm-name": "pkg-g",
+        "source-groups": [],
+        "spec": "pkg-g.spec",
+        "variant-sensitive": null
+      },
+      "project": {
+        "project-vendor": "bottlerocket",
+        "release-version": "1.0.0",
+        "sdk": {
+          "name": "bottlerocket-sdk",
+          "vendor": "bottlerocket",
+          "version": "^0.66.0"
+        }
+      },
+      "sensitivity-key": null,
+      "vendored": null
+    },
+    "//variants/hello-ootb": {
+      "kind": "variant-image",
+      "environment": "//sdk-isolated",
+      "source": {},
+      "external-kits": [],
+      "installed": [
+        "pkg-e"
+      ],
+      "local-kits": [
+        {
+          "addr": "//kits/bottlerocket/core-kit",
+          "name": "core-kit"
+        },
+        {
+          "addr": "//kits/bottlerocket/extra-1-kit",
+          "name": "extra-1-kit"
+        },
+        {
+          "addr": "//kits/bottlerocket/extra-2-kit",
+          "name": "extra-2-kit"
+        },
+        {
+          "addr": "//kits/bottlerocket/extra-3-kit",
+          "name": "extra-3-kit"
+        }
+      ],
+      "packages": [],
+      "project": {
+        "project-vendor": "bottlerocket",
+        "release-version": "1.0.0",
+        "sdk": {
+          "name": "bottlerocket-sdk",
+          "vendor": "bottlerocket",
+          "version": "^0.66.0"
+        }
+      },
+      "project-root": "$ROOT",
+      "repo": "//variants/hello-ootb/repo",
+      "variant": {
+        "dir": "variants/hello-ootb",
+        "kits": [
+          "extra-3-kit"
+        ],
+        "local-packages": [],
+        "manifest": {
+          "image-features": {
+            "grub-set-private-var": true,
+            "systemd-networkd": true,
+            "xfs-data-partition": true
+          },
+          "image-layout": {
+            "data-image-size-gib": 1,
+            "partition-plan": "split",
+            "publish-image-size-hint-gib": 22
+          },
+          "included-packages": [
+            "pkg-e"
+          ],
+          "kernel-parameters": []
+        },
+        "name": "hello-ootb"
+      }
+    },
+    "//variants/hello-ootb/repo": {
+      "kind": "variant-repo",
+      "environment": "//sdk-isolated",
+      "source": {},
+      "external-kits": [],
+      "installed": [
+        "pkg-e"
+      ],
+      "local-kits": [
+        {
+          "addr": "//kits/bottlerocket/core-kit",
+          "name": "core-kit"
+        },
+        {
+          "addr": "//kits/bottlerocket/extra-1-kit",
+          "name": "extra-1-kit"
+        },
+        {
+          "addr": "//kits/bottlerocket/extra-2-kit",
+          "name": "extra-2-kit"
+        },
+        {
+          "addr": "//kits/bottlerocket/extra-3-kit",
+          "name": "extra-3-kit"
+        }
+      ],
+      "packages": [],
+      "project": {
+        "project-vendor": "bottlerocket",
+        "release-version": "1.0.0",
+        "sdk": {
+          "name": "bottlerocket-sdk",
+          "vendor": "bottlerocket",
+          "version": "^0.66.0"
+        }
+      },
+      "repo": "//variants/hello-ootb/repo",
+      "variant": {
+        "dir": "variants/hello-ootb",
+        "kits": [
+          "extra-3-kit"
+        ],
+        "local-packages": [],
+        "manifest": {
+          "image-features": {
+            "grub-set-private-var": true,
+            "systemd-networkd": true,
+            "xfs-data-partition": true
+          },
+          "image-layout": {
+            "data-image-size-gib": 1,
+            "partition-plan": "split",
+            "publish-image-size-hint-gib": 22
+          },
+          "included-packages": [
+            "pkg-e"
+          ],
+          "kernel-parameters": []
+        },
+        "name": "hello-ootb"
+      }
+    }
+  },
+  "vendor": {
+    "//vendor/bottlerocket": {
+      "kind": "kit-image",
+      "environment": null,
+      "source": null,
+      "name": "bottlerocket",
+      "uri": "public.ecr.aws/bottlerocket"
+    },
+    "//vendor/bottlerocket-sdk": {
+      "kind": "image",
+      "environment": null,
+      "source": null,
+      "uri": "public.ecr.aws/bottlerocket"
+    }
+  },
+  "requires": {
+    "//bottlerocket-sdk": {
+      "kind": "image",
+      "at": "^0.66.0",
+      "vendor": "//vendor/bottlerocket-sdk"
+    }
+  }
+}
