@@ -43,6 +43,8 @@ members = [
     "twoliter/src/tool-crates/unplug",
     "twoliter/src/tool-crates/eif-builder",
 
+    "pint",
+
     "tests/integration-tests",
 ]
 

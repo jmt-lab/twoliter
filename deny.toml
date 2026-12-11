@@ -21,7 +21,11 @@ allow = [
 ]
 
 exceptions = [
-    { name = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"], version = "*" }
+    { name = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"], version = "*" },
+    # Transitive dependencies of edo, used by pint.
+    { name = "base16", allow = ["CC0-1.0"], version = "*" },
+    { name = "libbz2-rs-sys", allow = ["bzip2-1.0.6"], version = "*" },
+    { name = "version-ranges", allow = ["MPL-2.0"], version = "*" },
 ]
 
 # https://github.com/hsivonen/encoding_rs The non-test code that isn't generated from the WHATWG data in this crate is
@@ -94,14 +98,46 @@ skip = [
     { name = "unicode-width" },
     { name = "untrusted" },
     { name = "winnow" },
+    # edo (via pint) needs newer majors than the rest of the workspace. The duplicates are
+    # accepted until twoliter is removed (docs/pint/01, D6).
+    { name = "convert_case" },
+    { name = "core-foundation" },
+    { name = "itertools" },
+    { name = "jiff" },
+    { name = "jiff-core" },
+    { name = "jiff-tzdb" },
+    { name = "jiff-tzdb-platform" },
+    { name = "kinded" },
+    { name = "kinded_macros" },
+    { name = "lock_api" },
+    { name = "md-5" },
+    { name = "nutype" },
+    { name = "nutype_macros" },
+    { name = "parking_lot" },
+    { name = "parking_lot_core" },
+    { name = "rand_chacha" },
+    { name = "redox_syscall" },
+    { name = "sha1" },
+    { name = "spin" },
+    { name = "supports-color" },
+    { name = "toml" },
+    { name = "toml_datetime" },
+    { name = "windows-link" },
+    { name = "windows-sys" },
+    { name = "zstd" },
+    { name = "zstd-safe" },
 ]
 
 [bans.workspace-dependencies]
 duplicates = "deny"
-include-path-dependencies = true
+# pint declares its `tools/*` dependencies by path rather than through the workspace entries,
+# which carry `artifact` keys (docs/pint/02, rule 2).
+include-path-dependencies = false
 unused = "deny"
 
 [sources]
 # Deny crates from unknown registries or git repositories.
 unknown-registry = "deny"
 unknown-git = "deny"
+# pint pins edo to a git revision (docs/pint/01, D2).
+allow-git = ["https://github.com/awslabs/edo.git"]

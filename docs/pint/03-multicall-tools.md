@@ -101,7 +101,10 @@ the whole pint binary would invalidate every image whenever publish code changes
   - every file exposed by the `build-scripts` crate ([04](04-build-scripts.md));
   - the source trees of the crates registered in `pint::tools` (walked from their
     `CARGO_MANIFEST_DIR`, `src/**` plus `Cargo.toml`);
-  - `Cargo.lock` entries for those crates' transitive dependencies.
+  - `Cargo.lock` entries for those crates' transitive dependencies;
+  - the sections of the workspace `Cargo.toml` they inherit or build with
+    (`[workspace.package]`, `[workspace.dependencies]`, `[workspace.lints]`, `[profile]`,
+    `[patch]`).
 - It is exported as `pint::TOOLS_FINGERPRINT: &str`.
 - Every transform with `needs_tools = true` includes it in `get_unique_id`.
 
