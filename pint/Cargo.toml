@@ -11,6 +11,7 @@ build = "build.rs"
 # needs a newer major than the workspace, it declares the version here (D6).
 [dependencies]
 async-trait.workspace = true
+base64.workspace = true
 bottlerocket-variant = { version = "0.1", path = "../tools/bottlerocket-variant" }
 build-scripts = { version = "0.1", path = "../tools/build-scripts" }
 buildsys = { version = "0.1", path = "../tools/buildsys", default-features = false }
@@ -18,18 +19,23 @@ clap = { workspace = true, features = ["derive"] }
 edo = { version = "0.1", git = "https://github.com/awslabs/edo.git", rev = "39f0262fcebc159bd49d37c4a657dacfd9d26581" }
 edo-core = { version = "0.1", git = "https://github.com/awslabs/edo.git", rev = "39f0262fcebc159bd49d37c4a657dacfd9d26581" }
 eif-builder = { version = "0.1", path = "../tools/eif-builder" }
+futures.workspace = true
 hex.workspace = true
 object.workspace = true
+ocilot = "0.4"
 pcrsys = { version = "0.1", path = "../tools/pcrsys" }
 semver = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2_0_11.workspace = true
 snafu = { version = "0.9", features = ["futures"] }
+tar.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["full"] }
 toml.workspace = true
 tracing.workspace = true
 ukisys = { version = "0.1", path = "../tools/ukisys" }
+url.workspace = true
 
 [build-dependencies]
 build-scripts = { version = "0.1", path = "../tools/build-scripts" }
@@ -39,7 +45,6 @@ toml.workspace = true
 
 [dev-dependencies]
 object = { workspace = true, features = ["write"] }
-tempfile.workspace = true
 
 [lints]
 workspace = true

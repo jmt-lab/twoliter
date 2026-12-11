@@ -12,9 +12,78 @@ pub mod fingerprint;
 pub mod load;
 pub mod lower;
 pub mod model;
+pub mod source;
 pub mod tools;
+pub mod transform;
 
 pub use error::{Error, Result};
+
+use edo::context::{Context, FromElement};
+use edo::source::{Source, Vendor};
+use edo::transform::Transform;
+use std::sync::Arc;
+
+/// Registers pint's transforms, sources, and vendors with `ctx`, next to edo-core's.
+pub fn register(ctx: &Context) {
+    edo_core::register_core(ctx);
+    let registry = ctx.registry();
+    registry.register_transform(
+        "rpm",
+        Arc::new(async |element, ctx| {
+            Ok(Transform::new(
+                transform::rpm::RpmTransform::new(&element, &ctx).await?,
+            ))
+        }),
+    );
+    registry.register_transform(
+        "kit",
+        Arc::new(async |element, ctx| {
+            Ok(Transform::new(
+                transform::kit::KitTransform::new(&element, &ctx).await?,
+            ))
+        }),
+    );
+    registry.register_transform(
+        "variant-repo",
+        Arc::new(async |element, ctx| {
+            Ok(Transform::new(
+                transform::variant::repo::RepoTransform::new(&element, &ctx).await?,
+            ))
+        }),
+    );
+    registry.register_transform(
+        "variant-image",
+        Arc::new(async |element, ctx| {
+            Ok(Transform::new(
+                transform::variant::image::ImageTransform::new(&element, &ctx).await?,
+            ))
+        }),
+    );
+    registry.register_source(
+        "kit-image",
+        Arc::new(async |element, ctx| {
+            Ok(Source::new(
+                source::KitImageSource::new(&element, &ctx).await?,
+            ))
+        }),
+    );
+    registry.register_vendor(
+        "kit-image",
+        Arc::new(async |element, ctx| {
+            Ok(Vendor::new(
+                source::KitImageVendor::new(&element, &ctx).await?,
+            ))
+        }),
+    );
+    registry.register_source(
+        "lookaside",
+        Arc::new(async |element, ctx| {
+            Ok(Source::new(
+                source::LookasideSource::new(&element, &ctx).await?,
+            ))
+        }),
+    );
+}
 
 include!(concat!(env!("OUT_DIR"), "/tools_fingerprint.rs"));
 

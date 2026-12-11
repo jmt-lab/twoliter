@@ -4,6 +4,8 @@
 //! `scripts/tests/`), sorted by repository-relative path: the path, a NUL, the octal permission
 //! bits, a NUL, the content length as a little-endian u64, and the content.
 //!
+//! It also emits the sha256 of each file's content, for consumers that fingerprint a subset.
+//!
 //! The permission bits are normalized the way git stores them (0o755 when any execute bit is
 //! set, else 0o644), so the digest does not depend on the umask of the checkout.
 
@@ -33,6 +35,7 @@ fn main() {
     files.sort();
 
     let mut hasher = Sha256::new();
+    let mut per_file = Vec::new();
     for rel in &files {
         let path = manifest_dir.join(rel);
         let mode = normalize_mode(
@@ -48,13 +51,23 @@ fn main() {
         hasher.update([0]);
         hasher.update((bytes.len() as u64).to_le_bytes());
         hasher.update(&bytes);
+        // Scripts are named by their path below the top-level directory.
+        let name = rel.split_once('/').map(|(_, name)| name).unwrap_or(rel);
+        per_file.push((name.to_string(), hex::encode(Sha256::digest(&bytes))));
     }
+    let table: String = per_file
+        .iter()
+        .map(|(name, sha)| format!("    (\"{name}\", \"{sha}\"),\n"))
+        .collect();
     let fingerprint = hex::encode(hasher.finalize());
 
     let dest = out_dir.join("fingerprint.rs");
     fs::write(
         &dest,
-        format!("pub const FINGERPRINT: &str = \"{fingerprint}\";\n"),
+        format!(
+            "pub const FINGERPRINT: &str = \"{fingerprint}\";\n\
+             static SHA256: &[(&str, &str)] = &[\n{table}];\n"
+        ),
     )
     .expect(&format!("Unable to write '{}'", dest.display()));
 }

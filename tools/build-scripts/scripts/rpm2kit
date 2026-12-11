@@ -122,7 +122,9 @@ LOCAL_KITS=("${LOCAL_KIT_DEPENDENCIES}")
 # we disable spellcheck for the line because we want it to split elements
 # shellcheck disable=SC2068
 LOCAL_KIT_INPUT="$(jq --null-input --compact-output '$ARGS.positional // []' --args ${LOCAL_KITS[@]})"
-EXTERNAL_KIT_INPUT="$(cat "/bypass/${EXTERNAL_KIT_METADATA}")"
+# twoliter passes the metadata relative to the project root, which it mounts at /bypass; pint
+# passes a path.
+EXTERNAL_KIT_INPUT="$(cat "${EXTERNAL_KIT_METADATA_PATH:-/bypass/${EXTERNAL_KIT_METADATA}}")"
 KIT_INPUT="${EXTERNAL_KIT_INPUT} ${LOCAL_KIT_INPUT}"
 KIT_METADATA="$(jq --compact-output --sort-keys --slurp "${METADATA_TEMPLATE}" <<< "${KIT_INPUT}" )"
 METADATA="$(base64 -w0 <<< "${KIT_METADATA}")"

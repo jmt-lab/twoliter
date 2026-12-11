@@ -131,6 +131,17 @@ pub fn all() -> &'static [Script] {
     ALL
 }
 
+impl Script {
+    /// The lowercase hex sha256 of [`Script::body`], computed at build time.
+    pub fn sha256(&self) -> &'static str {
+        SHA256
+            .iter()
+            .find(|(name, _)| *name == self.name)
+            .map(|(_, sha)| *sha)
+            .expect("every embedded script has a digest")
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -190,6 +201,15 @@ mod test {
             assert_eq!(mode, emb_mode, "mode mismatch for {name}");
             assert!(body == emb_body, "content mismatch for {name}");
         }
+    }
+
+    #[test]
+    fn every_script_has_a_digest() {
+        for script in all() {
+            let sha = script.sha256();
+            assert_eq!(sha.len(), 64, "{}", script.name);
+        }
+        assert_ne!(RPM2IMG.sha256(), IMGHELPER.sha256());
     }
 
     #[test]

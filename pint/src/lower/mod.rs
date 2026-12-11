@@ -680,6 +680,7 @@ impl Lowering<'_> {
             ("package", vec![src]),
             ("files", files),
             ("kits", external_addrs),
+            ("sdk", vec![sdk_addr(model)]),
         ];
         if uses_sources {
             source_scopes.push(("sources", vec![SOURCES.to_string()]));
@@ -726,7 +727,10 @@ impl Lowering<'_> {
                 &at,
                 "kit",
                 Some(&self.sdk_isolated),
-                Some(scopes(vec![("kits", external_addrs)])?),
+                Some(scopes(vec![
+                    ("kits", external_addrs),
+                    ("sdk", vec![sdk_addr(model)]),
+                ])?),
                 config(&at, &cfg)?,
             )?,
         );
@@ -774,7 +778,10 @@ impl Lowering<'_> {
                     at,
                     kind,
                     Some(&self.sdk_isolated),
-                    Some(scopes(vec![("kits", external_addrs.clone())])?),
+                    Some(scopes(vec![
+                        ("kits", external_addrs.clone()),
+                        ("sdk", vec![sdk_addr(model)]),
+                    ])?),
                     cfg,
                 )?,
             );

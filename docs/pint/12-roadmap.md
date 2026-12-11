@@ -26,7 +26,7 @@ byte-identical (apart from known nondeterminism) before and after.
       [03](03-multicall-tools.md)).
 - [x] `ProjectModel`, validation, and lowering to edo ([05](05-project-model.md)).
 - [x] v3 loader ([07](07-schema-v3.md)).
-- [ ] Port the PoC transforms and sources (`rpm`, `kit`, `variant-repo`, `variant-image`,
+- [x] Port the PoC transforms and sources (`rpm`, `kit`, `variant-repo`, `variant-image`,
       `kit-image`, lookaside) onto the shared scripts and libraries, with no copied code
       ([08](08-transforms.md)).
 - [ ] `pint build`, `fetch`, `update`, `debug`.

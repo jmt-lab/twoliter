@@ -39,7 +39,7 @@ pub struct RpmConfig {
     pub vendored: Option<String>,
 }
 
-/// The `kit` transform. Source scope: `kits` (external kits).
+/// The `kit` transform. Source scopes: `kits` (external kits) and `sdk`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub struct KitConfig {
@@ -52,7 +52,8 @@ pub struct KitConfig {
     pub external_kits: Vec<KitDep>,
 }
 
-/// The `variant-repo` and `variant-image` transforms. Source scope: `kits` (external kits).
+/// The `variant-repo` and `variant-image` transforms. Source scopes: `kits` (external kits)
+/// and `sdk`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub struct VariantConfig {

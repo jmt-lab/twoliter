@@ -7,6 +7,9 @@
 #   --output-dir=DIR   the (empty) destination
 #   env ARCH, KIT, VERSION_ID, BUILD_ID, BUILD_ID_TIMESTAMP
 #   env PACKAGE_DEPENDENCIES   space-separated packages to include
+#   env VENDOR, LOCAL_KIT_DEPENDENCIES   the kit's vendor and the local kits it depends on
+#   env EXTERNAL_KIT_METADATA_PATH       the external kit metadata JSON; when unset,
+#                                        `/bypass/${EXTERNAL_KIT_METADATA}` is read
 # Outputs:
 #   see `rpm2kit`
 # Tools:

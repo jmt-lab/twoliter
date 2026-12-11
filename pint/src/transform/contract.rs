@@ -1,0 +1,235 @@
+//! Script contract tests (docs/pint/11, §4): each transform provides every env variable and
+//! flag that the header of each script it runs documents as an input.
+
+use super::{kit, rpm, variant};
+use build_scripts::{RPM_LOCAL_REPO, Script};
+use buildsys::manifest::{ImageFeature, SupportedArch};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// The inputs a script's header documents.
+#[derive(Debug, Default)]
+struct Contract {
+    env: BTreeSet<String>,
+    flags: BTreeSet<String>,
+}
+
+fn is_var(token: &str) -> bool {
+    token.len() > 1
+        && token.starts_with(|c: char| c.is_ascii_uppercase())
+        && token
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Parses the `Inputs:` section of a script header: `--flag=` options, and `env A, B` lines
+/// with their indented continuations.
+fn contract(script: &Script) -> Contract {
+    let mut contract = Contract::default();
+    let mut in_inputs = false;
+    let mut in_env = false;
+    for line in script.body.lines() {
+        let Some(text) = line.strip_prefix('#') else {
+            if in_inputs {
+                break;
+            }
+            continue;
+        };
+        let trimmed = text.trim();
+        if trimmed == "Inputs:" {
+            in_inputs = true;
+            continue;
+        }
+        if !in_inputs {
+            continue;
+        }
+        if trimmed.ends_with(':') && !text.starts_with("   ") {
+            break;
+        }
+        for word in trimmed.split_whitespace() {
+            if let Some(flag) = word.strip_prefix("--")
+                && let Some((name, _)) = flag.split_once('=')
+            {
+                contract.flags.insert(name.to_string());
+            }
+        }
+        let rest = if let Some(rest) = trimmed.strip_prefix("env ") {
+            in_env = true;
+            rest
+        } else if in_env && text.starts_with("     ") {
+            trimmed
+        } else {
+            in_env = false;
+            continue;
+        };
+        for token in rest.split([',', ' ']).filter(|t| !t.is_empty()) {
+            if is_var(token) {
+                contract.env.insert(token.to_string());
+            } else {
+                break;
+            }
+        }
+    }
+    contract
+}
+
+/// Variables a transform may leave unset: image features are set only when enabled, and
+/// `RPMBUILD_WRAPPER` is twoliter's `unplug`, which edo's isolated environment replaces.
+fn optional() -> BTreeSet<String> {
+    let mut optional: BTreeSet<String> = [
+        ImageFeature::GrubSetPrivateVar,
+        ImageFeature::SystemdNetworkd,
+        ImageFeature::XfsDataPartition,
+        ImageFeature::ErofsRootPartition,
+        ImageFeature::UefiSecureBoot,
+        ImageFeature::Fips,
+        ImageFeature::InPlaceUpdates,
+        ImageFeature::HostContainers,
+        ImageFeature::ExternalKmodDevelopment,
+        ImageFeature::EncryptedStorage,
+        ImageFeature::EphemeralEncryptionKeys,
+        ImageFeature::StandaloneImage,
+        ImageFeature::NvidiaDualBranch,
+    ]
+    .iter()
+    .map(|f| f.to_string())
+    .collect();
+    optional.insert("RPMBUILD_WRAPPER".into());
+    optional
+}
+
+/// Scripts that `script` sources, whose inputs it inherits.
+fn sourced(script: &Script) -> Vec<Script> {
+    let marker = format!("${{0%/*}}/{}", RPM_LOCAL_REPO.name);
+    if script.body.contains(&marker) {
+        vec![RPM_LOCAL_REPO]
+    } else {
+        Vec::new()
+    }
+}
+
+fn check(what: &str, vars: &BTreeMap<String, String>, steps: &[super::Step], staged: &[Script]) {
+    let optional = optional();
+    for step in steps {
+        let (script, args) = (&step.script, &step.args);
+        assert!(
+            staged.iter().any(|s| s.name == script.name),
+            "{what} runs {} without staging it",
+            script.name
+        );
+        let passed: BTreeSet<String> = args
+            .iter()
+            .filter_map(|a| {
+                a.strip_prefix("--")?
+                    .split_once('=')
+                    .map(|(n, _)| n.to_string())
+            })
+            .collect();
+        let mut documented = contract(script);
+        assert!(
+            !documented.env.is_empty() || !documented.flags.is_empty(),
+            "{} has no documented inputs",
+            script.name
+        );
+        for inner in sourced(script) {
+            assert!(staged.iter().any(|s| s.name == inner.name));
+            documented.env.extend(contract(&inner).env);
+        }
+        let missing_flags: Vec<_> = documented.flags.difference(&passed).collect();
+        assert!(
+            missing_flags.is_empty(),
+            "{what} does not pass {missing_flags:?} to {}",
+            script.name
+        );
+        let missing_env: Vec<_> = documented
+            .env
+            .iter()
+            .filter(|v| !vars.contains_key(*v) && !optional.contains(*v))
+            .collect();
+        assert!(
+            missing_env.is_empty(),
+            "{what} does not set {missing_env:?} for {}",
+            script.name
+        );
+    }
+}
+
+/// The element configs the fixture project lowers to, by kind.
+fn configs(kind: &str) -> Vec<serde_json::Value> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/projects/v3-local-kit");
+    let project = crate::load::load(&root, &Default::default()).unwrap();
+    let schema = crate::lower::to_edo(&project.model).unwrap();
+    let configs: Vec<serde_json::Value> = schema
+        .transforms()
+        .values()
+        .filter(|e| e.kind == kind)
+        .map(|e| serde_json::to_value(&e.config).unwrap())
+        .collect();
+    assert!(!configs.is_empty(), "the fixture has no {kind} elements");
+    configs
+}
+
+const HOME: &str = "/root";
+const ARCH: SupportedArch = SupportedArch::X86_64;
+
+fn build_id() -> (String, String) {
+    ("0123abcd".into(), "1700000000".into())
+}
+
+#[test]
+fn parses_headers() {
+    let c = contract(&build_scripts::RPMBUILD_BUILDDEP);
+    assert!(c.flags.contains("rpms-dir") && c.flags.contains("sources-dir"));
+    assert!(c.env.contains("EXTERNAL_KIT_DEPENDENCIES"), "{c:?}");
+    let c = contract(&build_scripts::RPMBUILD_PACKAGE);
+    assert!(c.env.contains("BUILD_ID_TIMESTAMP") && c.env.contains("RPMBUILD_WRAPPER"));
+    assert!(!c.env.contains("Unix"));
+}
+
+#[test]
+fn rpm_transform_covers_its_scripts() {
+    for cfg in configs("rpm") {
+        let cfg = serde_json::from_value(cfg).unwrap();
+        check(
+            "rpm",
+            &rpm::vars(&cfg, ARCH, &build_id()),
+            &rpm::steps(&cfg, Path::new(HOME)),
+            rpm::SCRIPTS,
+        );
+    }
+}
+
+#[test]
+fn kit_transform_covers_its_scripts() {
+    for cfg in configs("kit") {
+        let cfg = serde_json::from_value(cfg).unwrap();
+        check(
+            "kit",
+            &kit::vars(&cfg, ARCH, &build_id(), Path::new(HOME)),
+            &kit::steps(Path::new(HOME)),
+            kit::SCRIPTS,
+        );
+    }
+}
+
+#[test]
+fn variant_transforms_cover_their_scripts() {
+    for cfg in configs("variant-repo") {
+        let cfg = serde_json::from_value(cfg).unwrap();
+        check(
+            "variant-repo",
+            &variant::repo::vars(&cfg, ARCH, &build_id()).unwrap(),
+            &variant::repo::steps(Path::new(HOME)),
+            variant::repo::SCRIPTS,
+        );
+    }
+    for cfg in configs("variant-image") {
+        let cfg = serde_json::from_value(cfg).unwrap();
+        check(
+            "variant-image",
+            &variant::image::vars(&cfg, ARCH, &build_id()).unwrap(),
+            &variant::image::steps(Path::new(HOME)),
+            variant::image::SCRIPTS,
+        );
+    }
+}

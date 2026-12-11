@@ -92,7 +92,11 @@
     "//kits/bottlerocket/core-kit": {
       "kind": "kit",
       "environment": "//sdk-isolated",
-      "source": {},
+      "source": {
+        "sdk": [
+          "//bottlerocket-sdk"
+        ]
+      },
       "external-kits": [],
       "kit": {
         "dir": "kits/core-kit",
@@ -123,7 +127,11 @@
     "//kits/bottlerocket/extra-1-kit": {
       "kind": "kit",
       "environment": "//sdk-isolated",
-      "source": {},
+      "source": {
+        "sdk": [
+          "//bottlerocket-sdk"
+        ]
+      },
       "external-kits": [],
       "kit": {
         "dir": "kits/extra-1-kit",
@@ -166,7 +174,11 @@
     "//kits/bottlerocket/extra-2-kit": {
       "kind": "kit",
       "environment": "//sdk-isolated",
-      "source": {},
+      "source": {
+        "sdk": [
+          "//bottlerocket-sdk"
+        ]
+      },
       "external-kits": [],
       "kit": {
         "dir": "kits/extra-2-kit",
@@ -204,7 +216,11 @@
     "//kits/bottlerocket/extra-3-kit": {
       "kind": "kit",
       "environment": "//sdk-isolated",
-      "source": {},
+      "source": {
+        "sdk": [
+          "//bottlerocket-sdk"
+        ]
+      },
       "external-kits": [],
       "kit": {
         "dir": "kits/extra-3-kit",
@@ -263,6 +279,9 @@
       "source": {
         "package": [
           "//packages/pkg-a-1.27/src"
+        ],
+        "sdk": [
+          "//bottlerocket-sdk"
         ]
       },
       "depends": [],
@@ -307,6 +326,9 @@
       "source": {
         "package": [
           "//packages/pkg-b/src"
+        ],
+        "sdk": [
+          "//bottlerocket-sdk"
         ]
       },
       "depends": [],
@@ -358,6 +380,9 @@
       "source": {
         "package": [
           "//packages/pkg-c/src"
+        ],
+        "sdk": [
+          "//bottlerocket-sdk"
         ]
       },
       "depends": [],
@@ -409,6 +434,9 @@
       "source": {
         "package": [
           "//packages/pkg-d/src"
+        ],
+        "sdk": [
+          "//bottlerocket-sdk"
         ]
       },
       "depends": [],
@@ -460,6 +488,9 @@
       "source": {
         "package": [
           "//packages/pkg-e/src"
+        ],
+        "sdk": [
+          "//bottlerocket-sdk"
         ]
       },
       "depends": [],
@@ -520,6 +551,9 @@
       "source": {
         "package": [
           "//packages/pkg-f/src"
+        ],
+        "sdk": [
+          "//bottlerocket-sdk"
         ]
       },
       "depends": [],
@@ -571,6 +605,9 @@
       "source": {
         "package": [
           "//packages/pkg-g/src"
+        ],
+        "sdk": [
+          "//bottlerocket-sdk"
         ]
       },
       "depends": [
@@ -626,7 +663,11 @@
     "//variants/hello-ootb": {
       "kind": "variant-image",
       "environment": "//sdk-isolated",
-      "source": {},
+      "source": {
+        "sdk": [
+          "//bottlerocket-sdk"
+        ]
+      },
       "external-kits": [],
       "installed": [
         "pkg-e"
@@ -689,7 +730,11 @@
     "//variants/hello-ootb/repo": {
       "kind": "variant-repo",
       "environment": "//sdk-isolated",
-      "source": {},
+      "source": {
+        "sdk": [
+          "//bottlerocket-sdk"
+        ]
+      },
       "external-kits": [],
       "installed": [
         "pkg-e"

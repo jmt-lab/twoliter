@@ -4548,6 +4548,7 @@ name = "pint"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "bottlerocket-variant",
  "build-scripts",
  "buildsys",
@@ -4555,19 +4556,23 @@ dependencies = [
  "edo",
  "edo-core",
  "eif-builder",
+ "futures",
  "hex",
  "object 0.39.1",
+ "ocilot",
  "pcrsys",
  "semver",
  "serde",
  "serde_json",
  "sha2 0.11.0",
  "snafu 0.9.2",
+ "tar",
  "tempfile",
  "tokio",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
  "ukisys",
+ "url",
 ]
 
 [[package]]
