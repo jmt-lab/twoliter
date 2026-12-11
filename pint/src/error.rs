@@ -11,6 +11,9 @@ pub enum Error {
     #[snafu(transparent)]
     Load { source: crate::load::Error },
 
+    #[snafu(transparent)]
+    Cli { source: crate::cli::Error },
+
     #[snafu(display("invalid project: {source}"))]
     Validation {
         source: crate::model::ValidationError,
@@ -18,9 +21,6 @@ pub enum Error {
 
     #[snafu(display("failed to lower the project to edo: {source}"))]
     Lower { source: crate::lower::Error },
-
-    #[snafu(display("failed to start the async runtime: {source}"))]
-    Runtime { source: std::io::Error },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

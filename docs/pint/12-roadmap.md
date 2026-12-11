@@ -29,7 +29,7 @@ byte-identical (apart from known nondeterminism) before and after.
 - [x] Port the PoC transforms and sources (`rpm`, `kit`, `variant-repo`, `variant-image`,
       `kit-image`, lookaside) onto the shared scripts and libraries, with no copied code
       ([08](08-transforms.md)).
-- [ ] `pint build`, `fetch`, `update`, `debug`.
+- [x] `pint build`, `fetch`, `update`, `debug`.
 - [ ] CI no-bindeps guard ([11](11-testing.md#5-no-bindeps-guard)).
 
 - [ ] File the three edo feature requests upstream: [13](13-edo-host-mounts.md),

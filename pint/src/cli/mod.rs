@@ -1,21 +1,115 @@
 //! The `pint` command line.
 
-use clap::{Parser, Subcommand};
+mod context;
+
+use crate::load::{LoadOptions, load};
+use crate::model::ValidateOptions;
+use clap::{Parser, Subcommand, ValueEnum};
+use context::create_context;
+use snafu::{OptionExt, ResultExt, Snafu};
+use std::collections::HashMap;
 use std::ffi::OsString;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser, Debug)]
 #[command(name = "pint", version, about = "Bottlerocket build tool", long_about = None)]
 pub struct Args {
+    /// Log at debug level.
+    #[arg(short, long, global = true)]
+    pub debug: bool,
+    /// Log at trace level.
+    #[arg(short, long, global = true)]
+    pub trace: bool,
+    /// The edo configuration file.
+    #[arg(short, long, global = true)]
+    pub config: Option<PathBuf>,
+    /// The edo storage directory; defaults to `<project>/.edo`.
+    #[arg(short, long, global = true)]
+    pub storage: Option<PathBuf>,
+    /// The JSONL build-event log; `none` disables it. Defaults to `<storage>/events.jsonl`.
+    #[arg(long, global = true, default_value = "default")]
+    pub event_log: String,
+    /// A `Twoliter.override.toml`-format file, applied after the project's own. Repeatable.
+    #[arg(long = "override", value_name = "PATH", global = true)]
+    pub overrides: Vec<PathBuf>,
+    /// A vendor registry override. Repeatable.
+    #[arg(long = "vendor", value_name = "NAME=REGISTRY", value_parser = parse_key_val, global = true)]
+    pub vendors: Vec<(String, String)>,
+    /// The target architecture; defaults to the host's.
+    #[arg(long, global = true)]
+    pub arch: Option<String>,
+    /// The project root; defaults to the current directory.
+    #[arg(long, global = true)]
+    pub project: Option<PathBuf>,
     #[command(subcommand)]
     pub command: Command,
 }
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    /// Build a package, kit, or variant.
+    Build(Build),
+    /// Fetch the sources of an address without building it.
+    Fetch(Fetch),
+    /// Resolve the SDK and external kits and write `edo.lock.json`.
+    Update,
+    /// Print the project model or the edo schema it lowers to.
+    #[command(subcommand)]
+    Debug(Debug),
     /// Run a multicall tool, as if invoked through a `<name> -> pint` symlink.
     #[command(hide = true)]
     Tool(Tool),
+}
+
+#[derive(Parser, Debug)]
+pub struct Build {
+    #[command(subcommand)]
+    pub target: BuildTarget,
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub enum BuildTarget {
+    /// Build a package's RPMs.
+    Package(Target),
+    /// Build a local kit.
+    Kit(Target),
+    /// Build a variant's images.
+    Variant(Target),
+}
+
+#[derive(Parser, Debug, Clone)]
+pub struct Target {
+    pub name: String,
+    /// An edo argument, `KEY=VALUE`. Repeatable.
+    #[arg(long = "arg", short = 'a', value_parser = parse_key_val)]
+    pub args: Vec<(String, String)>,
+}
+
+#[derive(Parser, Debug)]
+pub struct Fetch {
+    /// The address to fetch, e.g. `//packages/kernel-6.1`.
+    pub addr: String,
+    /// An edo argument, `KEY=VALUE`. Repeatable.
+    #[arg(long = "arg", short = 'a', value_parser = parse_key_val)]
+    pub args: Vec<(String, String)>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Debug {
+    /// Print the validated project model as JSON.
+    Model,
+    /// Print the edo schema the project lowers to, with `edo.toml` overlays merged.
+    Schema {
+        #[arg(long, value_enum, default_value_t = Format::Toml)]
+        format: Format,
+    },
+}
+
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Toml,
+    Json,
 }
 
 #[derive(Parser, Debug)]
@@ -28,6 +122,62 @@ pub struct Tool {
     pub args: Vec<OsString>,
 }
 
+#[derive(Debug, Snafu)]
+#[snafu(visibility(pub(crate)))]
+pub enum Error {
+    #[snafu(display("unable to determine the current directory: {source}"))]
+    CurrentDir { source: std::io::Error },
+
+    #[snafu(display("invalid address '{addr}': {source}"))]
+    Addr {
+        addr: String,
+        source: Box<edo::context::ContextError>,
+    },
+
+    #[snafu(display("the project has no {what} named `{name}`"))]
+    Unknown { what: String, name: String },
+
+    #[snafu(display("{message}"))]
+    Arch { message: String },
+
+    #[snafu(display("failed to serialize: {message}"))]
+    Serialize { message: String },
+
+    #[snafu(display("{source}"))]
+    Edo {
+        source: Box<edo::context::ContextError>,
+    },
+
+    #[snafu(display("failed to update {}: {source}", path.display()))]
+    Lock {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+}
+
+/// Parses `KEY=VALUE`.
+fn parse_key_val(s: &str) -> std::result::Result<(String, String), String> {
+    s.split_once('=')
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .ok_or_else(|| format!("invalid KEY=value: no `=` found in `{s}`"))
+}
+
+impl Args {
+    fn root(&self) -> crate::Result<PathBuf> {
+        match &self.project {
+            Some(p) => Ok(p.clone()),
+            None => Ok(std::env::current_dir().context(CurrentDirSnafu)?),
+        }
+    }
+
+    fn load_options(&self) -> LoadOptions {
+        LoadOptions {
+            overrides: self.overrides.clone(),
+            vendors: self.vendors.clone(),
+        }
+    }
+}
+
 /// Runs the pint CLI. `args` includes argv0.
 pub fn run<I, T>(args: I) -> ExitCode
 where
@@ -38,9 +188,172 @@ where
         Ok(args) => args,
         Err(err) => err.exit(),
     };
-    match args.command {
-        Command::Tool(tool) => run_tool(tool),
+    if let Command::Tool(tool) = args.command {
+        return run_tool(tool);
     }
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("Error: failed to start the async runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(run_command(&args)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("Error: {}", snafu::Report::from_error(e));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run_command(args: &Args) -> crate::Result<()> {
+    match &args.command {
+        Command::Build(build) => {
+            let Some((addr, target)) = build_addr(args, &build.target)? else {
+                return Ok(());
+            };
+            let ctx = create_context(args, &addr, target.args.clone(), true).await?;
+            ctx.run(&parse_addr(&addr)?)
+                .await
+                .map_err(Box::new)
+                .context(EdoSnafu)?;
+        }
+        Command::Fetch(fetch) => {
+            let ctx = create_context(args, &fetch.addr, fetch.args.clone(), true).await?;
+            ctx.fetch(&parse_addr(&fetch.addr)?)
+                .await
+                .map_err(Box::new)
+                .context(EdoSnafu)?;
+        }
+        Command::Update => {
+            create_context(args, "<update>", Vec::new(), false).await?;
+        }
+        Command::Debug(Debug::Model) => {
+            let project = load(&args.root()?, &args.load_options())?;
+            warn(&project.warnings);
+            project
+                .model
+                .validate(ValidateOptions {
+                    require_lock: false,
+                })
+                .context(crate::error::ValidationSnafu)?;
+            println!("{}", to_json(&project.model)?);
+        }
+        Command::Debug(Debug::Schema { format }) => {
+            let lowered = context::schema(args, false)?;
+            warn(&lowered.warnings);
+            let schema = lowered.schema;
+            match format {
+                Format::Json => println!("{}", to_json(&schema)?),
+                Format::Toml => {
+                    // TOML has no null; drop the unset optional fields.
+                    let mut value =
+                        serde_json::to_value(&schema).map_err(|e| Error::Serialize {
+                            message: e.to_string(),
+                        })?;
+                    strip_nulls(&mut value);
+                    print!(
+                        "{}",
+                        toml::to_string_pretty(&value).map_err(|e| Error::Serialize {
+                            message: e.to_string(),
+                        })?
+                    )
+                }
+            }
+        }
+        Command::Tool(_) => unreachable!("handled before the runtime starts"),
+    }
+    Ok(())
+}
+
+/// Reports load warnings for the commands that do not set up logging.
+fn warn(warnings: &[String]) {
+    for warning in warnings {
+        eprintln!("warning: {warning}");
+    }
+}
+
+fn to_json(value: &impl serde::Serialize) -> crate::Result<String> {
+    Ok(
+        serde_json::to_string_pretty(value).map_err(|e| Error::Serialize {
+            message: e.to_string(),
+        })?,
+    )
+}
+
+fn strip_nulls(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            map.retain(|_, v| !v.is_null());
+            map.values_mut().for_each(strip_nulls);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(strip_nulls),
+        _ => {}
+    }
+}
+
+fn parse_addr(addr: &str) -> crate::Result<edo::context::Addr> {
+    Ok(edo::context::Addr::parse(addr)
+        .map_err(Box::new)
+        .context(AddrSnafu { addr })?)
+}
+
+/// The address `pint build` builds, from the project model, or `None` for a variant that does
+/// not support the target arch, which buildsys skips too.
+fn build_addr<'a>(
+    args: &Args,
+    target: &'a BuildTarget,
+) -> crate::Result<Option<(String, &'a Target)>> {
+    let project = load(&args.root()?, &args.load_options())?;
+    let model = &project.model;
+    Ok(Some(match target {
+        BuildTarget::Package(t) => {
+            model.packages.get(&t.name).context(UnknownSnafu {
+                what: "package",
+                name: &t.name,
+            })?;
+            (crate::lower::package_addr(&t.name, None), t)
+        }
+        BuildTarget::Kit(t) => {
+            let kit = model.kits.get(&t.name).context(UnknownSnafu {
+                what: "local kit",
+                name: &t.name,
+            })?;
+            (crate::lower::kit_addr(&kit.vendor, &kit.name), t)
+        }
+        BuildTarget::Variant(t) => {
+            let variant = model.variants.get(&t.name).context(UnknownSnafu {
+                what: "variant",
+                name: &t.name,
+            })?;
+            let vars: HashMap<String, String> = args
+                .arch
+                .iter()
+                .map(|arch| (crate::transform::ARG_ARCH.to_string(), arch.clone()))
+                .collect();
+            let arch = crate::transform::target_arch(&vars).map_err(|e| Error::Arch {
+                message: e.to_string(),
+            })?;
+            if let Some(arches) = &variant.manifest.supported_arches
+                && !arches.contains(&arch)
+            {
+                let mut supported: Vec<String> = arches.iter().map(|a| a.to_string()).collect();
+                supported.sort();
+                eprintln!(
+                    "warning: skipping variant `{}`: {arch} is not one of its supported \
+                     architectures ({})",
+                    t.name,
+                    supported.join(", ")
+                );
+                return Ok(None);
+            }
+            (crate::lower::variant_addr(&t.name), t)
+        }
+    }))
 }
 
 fn run_tool(tool: Tool) -> ExitCode {
@@ -58,18 +371,111 @@ fn run_tool(tool: Tool) -> ExitCode {
     }
 }
 
+/// The variables handed to edo: the target's `-a` arguments, the arch, and the build id.
+fn variables(
+    args: &Args,
+    extra: Vec<(String, String)>,
+    root: &std::path::Path,
+) -> HashMap<String, String> {
+    let mut vars: HashMap<String, String> = HashMap::new();
+    if let Some(arch) = &args.arch {
+        vars.insert(crate::transform::ARG_ARCH.to_string(), arch.clone());
+    }
+    let git = |args: &[&str]| -> Option<String> {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    // The same commands twoliter's Makefile.toml uses for BUILDSYS_VERSION_BUILD{,_TIMESTAMP}.
+    if let Some(id) = git(&[
+        "describe",
+        "--always",
+        "--dirty",
+        "--exclude",
+        "*",
+        "--abbrev=8",
+    ]) {
+        vars.insert(crate::transform::ARG_BUILD_ID.to_string(), id);
+    }
+    if let Some(ts) = git(&["show", "-s", "--format=%ct", "HEAD"]) {
+        vars.insert(crate::transform::ARG_BUILD_ID_TIMESTAMP.to_string(), ts);
+    }
+    vars.extend(extra);
+    vars
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
 
+    fn parse(args: &[&str]) -> Args {
+        Args::try_parse_from(std::iter::once("pint").chain(args.iter().copied())).unwrap()
+    }
+
     #[test]
     fn parses_tool_with_hyphen_args() {
-        let args = Args::try_parse_from(["pint", "tool", "ukisys", "--help", "-x"]).unwrap();
-        let Command::Tool(tool) = args.command;
+        let args = parse(&["tool", "ukisys", "--help", "-x"]);
+        let Command::Tool(tool) = args.command else {
+            panic!("expected tool");
+        };
         assert_eq!(tool.name, "ukisys");
         assert_eq!(
             tool.args,
             vec![OsString::from("--help"), OsString::from("-x")]
         );
+    }
+
+    #[test]
+    fn parses_build_with_args_and_globals() {
+        let args = parse(&[
+            "--arch",
+            "aarch64",
+            "build",
+            "package",
+            "kernel-6.1",
+            "-a",
+            "k=v",
+            "--vendor",
+            "bottlerocket=example.com/br",
+            "--override",
+            "o.toml",
+        ]);
+        assert_eq!(args.arch.as_deref(), Some("aarch64"));
+        assert_eq!(
+            args.vendors,
+            vec![("bottlerocket".to_string(), "example.com/br".to_string())]
+        );
+        assert_eq!(args.overrides, vec![PathBuf::from("o.toml")]);
+        let Command::Build(build) = args.command else {
+            panic!("expected build");
+        };
+        let BuildTarget::Package(target) = build.target else {
+            panic!("expected package");
+        };
+        assert_eq!(target.name, "kernel-6.1");
+        assert_eq!(target.args, vec![("k".to_string(), "v".to_string())]);
+    }
+
+    #[test]
+    fn parses_debug_and_update() {
+        assert!(matches!(
+            parse(&["debug", "schema", "--format", "json"]).command,
+            Command::Debug(Debug::Schema {
+                format: Format::Json
+            })
+        ));
+        assert!(matches!(
+            parse(&["debug", "model"]).command,
+            Command::Debug(Debug::Model)
+        ));
+        assert!(matches!(parse(&["update"]).command, Command::Update));
+        assert!(Args::try_parse_from(["pint", "build", "image", "x"]).is_err());
+        assert!(Args::try_parse_from(["pint", "fetch", "//x", "-a", "novalue"]).is_err());
     }
 }
