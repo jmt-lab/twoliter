@@ -1,7 +1,7 @@
 //! Script contract tests (docs/pint/11, §4): each transform provides every env variable and
 //! flag that the header of each script it runs documents as an input.
 
-use super::{kit, rpm, variant};
+use super::{bundle, kit, rpm, variant};
 use build_scripts::{RPM_LOCAL_REPO, Script};
 use buildsys::manifest::{ImageFeature, SupportedArch};
 use std::collections::{BTreeMap, BTreeSet};
@@ -154,10 +154,24 @@ fn check(what: &str, vars: &BTreeMap<String, String>, steps: &[super::Step], sta
     }
 }
 
-/// The element configs the fixture project lowers to, by kind.
+/// The element configs the fixture project lowers to, by kind. One package bundles the Go
+/// modules of an external file, which the fixture has none of.
 fn configs(kind: &str) -> Vec<serde_json::Value> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/projects/v3-local-kit");
-    let project = crate::load::load(&root, &Default::default()).unwrap();
+    let mut project = crate::load::load(&root, &Default::default()).unwrap();
+    let pkg = project.model.packages.values_mut().next().unwrap();
+    pkg.external_files.push(buildsys::manifest::ExternalFile {
+        path: None,
+        sha512: "a".repeat(128),
+        url: "https://example.com/module-1.0.tar.gz".into(),
+        force_upstream: None,
+        bundle_modules: Some(vec![
+            buildsys::manifest::BundleModule::Go,
+            buildsys::manifest::BundleModule::Rust,
+        ]),
+        bundle_root_path: None,
+        bundle_output_path: None,
+    });
     let schema = crate::lower::to_edo(&project.model).unwrap();
     let configs: Vec<serde_json::Value> = schema
         .transforms()
@@ -230,6 +244,21 @@ fn variant_transforms_cover_their_scripts() {
             &variant::image::vars(&cfg, ARCH, &build_id()).unwrap(),
             &variant::image::steps(Path::new(HOME)),
             variant::image::SCRIPTS,
+        );
+    }
+}
+
+#[test]
+fn bundle_transform_covers_its_scripts() {
+    for cfg in configs("bundle-modules") {
+        let cfg: crate::lower::wire::BundleConfig = serde_json::from_value(cfg).unwrap();
+        let steps = bundle::steps(&cfg);
+        assert_eq!(steps.len(), 2, "one step per bundled module kind");
+        check(
+            "bundle-modules",
+            &bundle::vars(Path::new(HOME)),
+            &steps,
+            bundle::SCRIPTS,
         );
     }
 }

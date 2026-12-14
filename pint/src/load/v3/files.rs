@@ -1,7 +1,9 @@
 //! The on-disk formats of a schema-version 3 project.
 
 use crate::model::{CacheSpec, ImageRef, Layout, Lookaside, Vendor};
-use buildsys::manifest::{BuildVariant, ExternalFile, ImageFeature, VariantSensitivity};
+use buildsys::manifest::{
+    BuildVariant, BundleModule, ExternalFile, ImageFeature, VariantSensitivity,
+};
 use semver::Version;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer};
@@ -76,20 +78,30 @@ pub struct PackageTable {
     pub source: Vec<SourceAlias>,
 }
 
-/// `[[package.source]]`: `url`, `ref = "sha512:<hex>"`, and an optional output name `out`.
+/// `[[package.source]]`: `url`, `ref = "sha512:<hex>"`, an optional output name `out`, and the
+/// `external-files` options `force-upstream`, `bundle-modules`, `bundle-root-path`, and
+/// `bundle-output-path`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceAlias(pub ExternalFile);
 
 impl<'de> Deserialize<'de> for SourceAlias {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
+        #[serde(rename_all = "kebab-case", deny_unknown_fields)]
         struct Raw {
             url: String,
             #[serde(rename = "ref")]
             reference: String,
             #[serde(default)]
             out: Option<PathBuf>,
+            #[serde(default)]
+            force_upstream: Option<bool>,
+            #[serde(default)]
+            bundle_modules: Option<Vec<BundleModule>>,
+            #[serde(default)]
+            bundle_root_path: Option<PathBuf>,
+            #[serde(default)]
+            bundle_output_path: Option<PathBuf>,
         }
         let raw = Raw::deserialize(deserializer)?;
         let sha512 = raw.reference.strip_prefix("sha512:").ok_or_else(|| {
@@ -102,10 +114,10 @@ impl<'de> Deserialize<'de> for SourceAlias {
             path: raw.out,
             sha512: sha512.to_string(),
             url: raw.url,
-            force_upstream: None,
-            bundle_modules: None,
-            bundle_root_path: None,
-            bundle_output_path: None,
+            force_upstream: raw.force_upstream,
+            bundle_modules: raw.bundle_modules,
+            bundle_root_path: raw.bundle_root_path,
+            bundle_output_path: raw.bundle_output_path,
         }))
     }
 }
@@ -225,6 +237,24 @@ mod test {
         table.insert("kits".into(), toml::Value::Array(Vec::new()));
         let parsed = VariantTable::try_from(table).unwrap();
         assert_eq!(parsed.manifest, manifest);
+    }
+
+    #[test]
+    fn source_alias_accepts_bundle_options() {
+        let sha = "a".repeat(128);
+        let alias: SourceAlias = toml::from_str(&format!(
+            "url = \"https://example.com/m.tar.gz\"\nref = \"sha512:{sha}\"\n\
+             bundle-modules = [\"go\"]\nbundle-root-path = \"m/cmd\"\n\
+             bundle-output-path = \"vendored.tar.gz\"\nforce-upstream = true\n"
+        ))
+        .unwrap();
+        assert_eq!(alias.0.bundle_modules, Some(vec![BundleModule::Go]));
+        assert_eq!(alias.0.bundle_root_path, Some(PathBuf::from("m/cmd")));
+        assert_eq!(
+            alias.0.bundle_output_path,
+            Some(PathBuf::from("vendored.tar.gz"))
+        );
+        assert_eq!(alias.0.force_upstream, Some(true));
     }
 
     #[test]

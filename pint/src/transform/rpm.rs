@@ -10,7 +10,7 @@
 //! |---|---|
 //! | `bin/` | the scripts |
 //! | `builder/` | the rpmbuild tree, copied to the builder's home `/home/builder` to build |
-//! | `pkg/` | the package directory and its external files (`--sources-dir`) |
+//! | `pkg/` | the package directory, its external files, and their vendored modules (`--sources-dir`) |
 //! | `build/rpms/<p>/` | RPMs of the packages it requires (`--rpms-dir`) |
 //! | `build/kits/<k>/<arch>/` | local kits it requires (`--kits-dir`) |
 //! | `build/external-kits/<v>/<k>/<arch>/` | external kits (`--external-kits-dir`) |
@@ -67,6 +67,7 @@ pub struct RpmTransform {
     depends: Vec<Addr>,
     local_kits: Vec<Addr>,
     vendored: Option<Addr>,
+    bundles: Vec<Addr>,
 }
 
 #[async_trait]
@@ -92,6 +93,7 @@ impl FromElement for RpmTransform {
             depends: addrs(&cfg.depends)?,
             local_kits: addrs(&cfg.local_kits)?,
             vendored: cfg.vendored.as_deref().map(addr).transpose()?,
+            bundles: cfg.bundles.iter().map(|a| addr(a)).collect::<Result<_>>()?,
             cfg,
         })
     }
@@ -112,6 +114,7 @@ impl RpmTransform {
             .iter()
             .chain(&self.local_kits)
             .chain(&self.vendored)
+            .chain(&self.bundles)
             .cloned()
             .collect()
     }
@@ -306,6 +309,10 @@ impl TransformImpl for RpmTransform {
                 Path::new("pkg"),
             )
             .await?;
+        }
+        // The vendored archives go next to the external files, as buildsys writes them.
+        for bundle in transform_ids(ctx, &self.addr, &self.bundles).await? {
+            stage_id(ctx, env, bundle, Path::new("pkg")).await?;
         }
         for dep in transform_ids(ctx, &self.addr, &self.depends).await? {
             stage_id(ctx, env, dep, Path::new("build/rpms")).await?;

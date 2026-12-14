@@ -6,6 +6,7 @@
 //! | `//vendor/<v>`, `//vendor/<v>-sdk` | `kit-image` / `image` vendors |
 //! | `//kits/<v>/<k>` | `kit-image` requirement (external) or `kit` transform (local) |
 //! | `//packages/<p>`, `//packages/<p>@<key>` | `rpm` transform |
+//! | `//packages/<p>/bundle/<file>` | `bundle-modules` transform, for an external file with `bundle-modules` |
 //! | `//variants/<v>`, `//variants/<v>/repo` | `variant-image`, `variant-repo` transforms |
 //! | `//sdk-isolated[/<sdk>]`, `//sdk-open[/<sdk>]` | container environments (network off / on), keyed by the SDK image ([`sdk_token`]) |
 //! | `//edo-source-cache/lookaside` | S3 source cache for external files |
@@ -55,6 +56,13 @@ pub enum Error {
     Config {
         addr: String,
         source: serde_json::Error,
+    },
+
+    #[snafu(display("package `{package}` bundles the modules of {url}: {source}"))]
+    Bundle {
+        package: String,
+        url: String,
+        source: buildsys::lookaside::Error,
     },
 
     #[snafu(display("variant `{variant}`: {source}"))]
@@ -712,6 +720,8 @@ impl Lowering<'_> {
             files.push(file_addr);
         }
 
+        let bundles = self.bundles(name)?;
+
         let uses_sources = !pkg.source_groups.is_empty();
         let (external_kits, external_addrs) = self.external_kits();
         let rpm = RpmConfig {
@@ -722,6 +732,7 @@ impl Lowering<'_> {
             local_kits: self.local_kits(model.package_kits(pkg)),
             external_kits,
             vendored: (uses_sources && self.vendors_sources()).then(|| SOURCES_VENDOR.to_string()),
+            bundles,
         };
         let mut source_scopes = vec![
             ("package", vec![src]),
@@ -743,6 +754,42 @@ impl Lowering<'_> {
             )?,
         );
         Ok(())
+    }
+
+    /// Lowers a `bundle-modules` transform for each external file of package `name` that
+    /// bundles modules, at `//packages/<p>/bundle/<file>`, and returns their addresses. Every
+    /// instance of the package shares them: vendoring does not depend on the variant.
+    fn bundles(&mut self, name: &str) -> Result<Vec<String>> {
+        let pkg = &self.model.packages[name];
+        let shared = package_addr(name, None);
+        let mut bundles = Vec::new();
+        for (i, file) in pkg.external_files.iter().enumerate() {
+            if file.bundle_modules.as_ref().is_none_or(Vec::is_empty) {
+                continue;
+            }
+            let file_name = buildsys::lookaside::external_file_name(file).context(BundleSnafu {
+                package: name,
+                url: &file.url,
+            })?;
+            let at = format!("{shared}/bundle/{}", file_name.display());
+            let cfg = wire::BundleConfig {
+                output: buildsys::inputs::bundle_output_path(file, &file_name),
+                file: file.clone(),
+                file_name,
+            };
+            self.transforms.insert(
+                addr(&at)?,
+                element(
+                    &at,
+                    "bundle-modules",
+                    Some(&self.sdk_open),
+                    Some(scopes(vec![("file", vec![format!("{shared}/files/{i}")])])?),
+                    config(&at, &cfg)?,
+                )?,
+            );
+            bundles.push(at);
+        }
+        Ok(bundles)
     }
 
     fn kit(&mut self, kit: &crate::model::Kit) -> Result<()> {
@@ -1139,5 +1186,46 @@ mod test {
         });
         let schema = to_edo(&m).unwrap();
         assert_eq!(schema.get_source_caches()["lookaside"].kind, "s3");
+    }
+
+    #[test]
+    fn bundled_files_get_a_bundle_transform() {
+        let mut m = model();
+        let name = m.packages.keys().next().unwrap().clone();
+        m.packages.get_mut(&name).unwrap().external_files = vec![
+            buildsys::manifest::ExternalFile {
+                path: None,
+                sha512: "a".repeat(128),
+                url: "https://example.com/plain-1.0.tar.gz".into(),
+                force_upstream: None,
+                bundle_modules: None,
+                bundle_root_path: None,
+                bundle_output_path: None,
+            },
+            buildsys::manifest::ExternalFile {
+                path: None,
+                sha512: "b".repeat(128),
+                url: "https://example.com/mod-1.0.tar.gz".into(),
+                force_upstream: None,
+                bundle_modules: Some(vec![buildsys::manifest::BundleModule::Go]),
+                bundle_root_path: None,
+                bundle_output_path: None,
+            },
+        ];
+        let schema = to_edo(&m).unwrap();
+        let at = format!("//packages/{name}/bundle/mod-1.0.tar.gz");
+        let bundle = &schema.transforms()[&addr(&at).unwrap()];
+        assert_eq!(bundle.kind, "bundle-modules");
+        let (_, open) = environment_addrs(&m);
+        assert_eq!(bundle.environment.as_ref().unwrap().to_string(), open);
+        let cfg: wire::BundleConfig = bundle.get().unwrap();
+        assert_eq!(
+            cfg.output,
+            std::path::PathBuf::from("bundled-mod-1.0.tar.gz")
+        );
+        let rpm: wire::RpmConfig = schema.transforms()[&addr(&package_addr(&name, None)).unwrap()]
+            .get()
+            .unwrap();
+        assert_eq!(rpm.bundles, vec![at]);
     }
 }

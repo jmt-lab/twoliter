@@ -53,6 +53,8 @@ with output equal to the PoC's.
 - [ ] `--legacy-layout` and `pint export`.
 - [ ] Golden model tests and the round-trip harness ([11](11-testing.md)).
 - [ ] Differential build harness.
+- [x] `bundle-modules` transform ([08](08-transforms.md#module-bundling)), pulled forward from
+      phase 3 because core-kit needs it.
 
 **Exit:** `tests/projects/{local-kit,external-kit}` and the unmodified upstream core-kit and
 kernel-kit repos build with pint, pass differential tests against twoliter, and need no
@@ -60,7 +62,7 @@ kernel-kit repos build with pint, pass differential tests against twoliter, and 
 
 ## Phase 3: full build parity
 
-- [ ] `eif`, `kmodkit`, `migrations`, `repack`, and `bundle-modules` transforms
+- [ ] `eif`, `kmodkit`, `migrations`, and `repack` transforms
       ([08](08-transforms.md)).
 - [ ] Variant-sensitive package instances.
 - [ ] edo secret support (upstream) and pint secret resolution ([09](09-secrets.md)).

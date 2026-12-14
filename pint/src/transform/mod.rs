@@ -8,6 +8,7 @@
 //! Inside the container, the environment's workspace is root's home, `/root`, which also serves
 //! as the builder's home that the scripts expect as their working directory.
 
+pub mod bundle;
 #[cfg(test)]
 mod contract;
 pub mod kit;

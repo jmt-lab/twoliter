@@ -29,7 +29,7 @@ stage it replaces, in the same order and as the same user, and satisfies each sc
 | Kind | Addr | Script | Tools ([03](03-multicall-tools.md)) | Source in PoC |
 |---|---|---|---|---|
 | `rpm` | `//packages/<p>` | `rpmbuild-prepare`, `builder-group-rpm`, `rpmbuild-builddep`, `rpmbuild-package`, `rpmbuild-collect` | none | `src/rpm/package.rs`, reworked to call the scripts |
-| `bundle-modules` | `//packages/<p>/bundle/<file>` | `docker-go` / `docker-cargo` (body only) | none | new |
+| `bundle-modules` | `//packages/<p>/bundle/<file>` | `vendor-go-modules` / `vendor-cargo-modules` (the bodies `docker-go` / `docker-cargo` run for buildsys) | none | new |
 | `kit` | `//kits/<v>/<k>` | `build-kit` (runs `rpm2kit`) | none | `src/kit/transform.rs`; see note |
 | `variant-repo` | `//variants/<v>/repo` | `rpm-macros-and-bconds`, `build-metadata-rpm`, `fetch-variant-rpms` | none | `src/variant/repo/transform.rs` |
 | `variant-image` | `//variants/<v>` | `build-variant-image` (runs `rpm2img` with `imghelper`, `partyplanner`, `guest-images-helper`) | `ukisys` | `src/variant/rpm2img/mod.rs` |
@@ -64,8 +64,12 @@ from [06](06-legacy-loader.md#input-sets).
 For each `external-files` entry with `bundle-modules`:
 
 1. A `bundle-modules` transform in `//sdk-open` takes the fetched archive and runs the vendoring
-   logic of `docker-go` / `docker-cargo` (extracted into scripts that do not start docker).
-2. Its output (`bundled-<file>`) is an input of the `rpm` transform.
+   logic of `docker-go` / `docker-cargo`: `vendor-go-modules` / `vendor-cargo-modules`, the
+   scripts buildsys stages for those tools, which do not start docker themselves. Every instance
+   of a variant-sensitive package shares the bundle of the shared build.
+2. Its output (`bundled-<file>`, or `bundle-output-path`) is an input of the `rpm` transform,
+   staged next to the external file. `package.toml` accepts the `bundle-*` options in both
+   `external-files` and the `[[package.source]]` form.
 3. Its unique-id is the archive sha512, the bundle options, and the script fingerprint. It does
    not depend on network results, which matches twoliter's current trust model.
 
@@ -78,6 +82,8 @@ differential parity of the vendored trees.
 |---|---|---|
 | `kit-image` source + vendor | external kits, with metadata check | PoC `src/kit/sources/` |
 | `image` (edo core) | SDK image | edo built-in |
+| `twoliter-image` | SDK image of a legacy project, verified against its `Twoliter.lock` digest | new ([06](06-legacy-loader.md#twoliterlock)) |
+| `image-alias` vendor | edo core's `image` vendor with repository aliases, for a renamed SDK | new |
 | lookaside | external files by sha512 with upstream fallback | PoC lookaside plus the buildsys `cache.rs` URL logic |
 | local | package directories, `sources/` groups | edo built-in |
 

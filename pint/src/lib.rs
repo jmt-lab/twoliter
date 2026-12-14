@@ -38,6 +38,14 @@ pub fn register(ctx: &Context) {
         }),
     );
     registry.register_transform(
+        "bundle-modules",
+        Arc::new(async |element, ctx| {
+            Ok(Transform::new(
+                transform::bundle::BundleTransform::new(&element, &ctx).await?,
+            ))
+        }),
+    );
+    registry.register_transform(
         "kit",
         Arc::new(async |element, ctx| {
             Ok(Transform::new(

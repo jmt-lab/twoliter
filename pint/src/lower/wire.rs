@@ -3,6 +3,7 @@
 use crate::model::{ImageRef, Kit, KitDep, Lookaside, Package, Variant};
 use buildsys::manifest::ExternalFile;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 /// Project-wide values every transform may read.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -37,6 +38,21 @@ pub struct RpmConfig {
     pub external_kits: Vec<KitDep>,
     /// The `cargo-vendor` transform of the `sources/` workspace.
     pub vendored: Option<String>,
+    /// The `bundle-modules` transforms of the package's external files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bundles: Vec<String>,
+}
+
+/// The `bundle-modules` transform. Source scope: `file` (the external file).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub struct BundleConfig {
+    /// The external file, with its `bundle-*` options.
+    pub file: ExternalFile,
+    /// Its name in the package directory.
+    pub file_name: PathBuf,
+    /// The archive the vendoring writes, relative to the package directory.
+    pub output: PathBuf,
 }
 
 /// The `kit` transform. Source scopes: `kits` (external kits) and `sdk`.
