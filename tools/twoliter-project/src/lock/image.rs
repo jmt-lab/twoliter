@@ -320,11 +320,12 @@ impl DependencyResolver {
             self.image.name(),
             path.as_ref().display()
         );
-        let target_path = path.as_ref().join(format!(
-            "{}/{}/{arch}",
-            self.image.vendor_name(),
-            self.image.name()
-        ));
+        let target_path = crate::external_kit_dir(
+            path.as_ref(),
+            self.image.vendor_name().as_ref(),
+            self.image.name().as_ref(),
+            arch,
+        );
         let cache_path = path.as_ref().join("cache");
         create_dir_all(&target_path).await?;
         create_dir_all(&cache_path).await?;

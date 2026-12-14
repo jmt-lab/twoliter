@@ -49,6 +49,12 @@ use tracing::{debug, info, instrument, trace, warn};
 
 const TWOLITER_OVERRIDES: &str = "Twoliter.override";
 
+/// Where `twoliter fetch` extracts the external kit `vendor/name` for `arch`, under the external
+/// kits directory (`build/external-kits`): `<dir>/<vendor>/<name>/<arch>/`.
+pub fn external_kit_dir(external_kits_dir: &Path, vendor: &str, name: &str, arch: &str) -> PathBuf {
+    external_kits_dir.join(vendor).join(name).join(arch)
+}
+
 /// Common functionality in commands, if the user gave a path to the `Twoliter.toml` file,
 /// we use it, otherwise we search for the file. Returns the `Project` and the path at which it was
 /// found (this is the same as `user_path` if provided).

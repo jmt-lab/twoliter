@@ -306,7 +306,7 @@ pub fn guest_image_dirs<'a>(
 ) -> Vec<PathBuf> {
     guests
         .into_iter()
-        .map(|guest| image_dir.join(format!("{arch}-{guest}")).join(version_full))
+        .map(|guest| crate::layout::variant_image_dir(image_dir, arch, guest, version_full))
         .collect()
 }
 

@@ -437,7 +437,7 @@ impl DockerBuild {
     /// Create a new `DockerBuild` that can build a package.
     pub(crate) fn new_package(args: BuildPackageArgs, manifest: &Manifest) -> Result<Self> {
         let package = manifest.info().package_name();
-        let per_package_dir = format!("{}/{}", args.packages_dir.display(), package).into();
+        let per_package_dir = buildsys::layout::package_dir(&args.packages_dir, package);
         let old_package_dir = format!("{}", args.packages_dir.display()).into();
 
         Ok(Self {
@@ -482,7 +482,7 @@ impl DockerBuild {
 
     pub(crate) fn new_kit(args: BuildKitArgs, manifest: &Manifest) -> Result<Self> {
         let kit = manifest.info().kit_name();
-        let per_kit_dir = args.kits_dir.join(kit);
+        let per_kit_dir = buildsys::layout::kit_dir(&args.kits_dir, kit);
 
         Ok(Self {
             dockerfile: args.common.tools_dir.join("build.Dockerfile"),

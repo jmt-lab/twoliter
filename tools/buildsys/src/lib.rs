@@ -1,4 +1,5 @@
 pub mod inputs;
+pub mod layout;
 pub mod lookaside;
 pub mod manifest;
 
