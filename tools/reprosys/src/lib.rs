@@ -12,6 +12,9 @@ mod pe;
 mod summary;
 mod verity;
 
+/// The comparison behind `reprosys compare`, for callers that compare images themselves.
+pub use compare::{compare as compare_images, ImageReport, RegionReport, Report, Verdict};
+
 use crate::error::Result;
 use clap::{Args as ClapArgs, Parser, Subcommand};
 use pcrsys::aws::build_client_config;
