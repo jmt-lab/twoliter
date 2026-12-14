@@ -157,6 +157,50 @@ pub fn package_addr(name: &str, key: Option<&str>) -> String {
     }
 }
 
+/// The address of the build of package `name` that `variant` installs: its keyed instance when
+/// the package is variant-sensitive there, else the shared `//packages/<name>`.
+pub fn package_instance_addr(
+    model: &ProjectModel,
+    name: &str,
+    variant: &crate::model::Variant,
+) -> Result<String> {
+    Ok(package_addr(
+        name,
+        instance_key(model, name, variant)?.as_deref(),
+    ))
+}
+
+/// The key of the build of package `name` that `variant` uses, or `None` for the shared
+/// build. A variant-sensitive package is keyed by its own sensitivity key, extended by the
+/// keys of the dependencies it builds against when those differ, so that variants that
+/// share the package's key but not its dependencies' get separate builds.
+fn instance_key(
+    model: &ProjectModel,
+    name: &str,
+    variant: &crate::model::Variant,
+) -> Result<Option<String>> {
+    let Some(pkg) = model.packages.get(name) else {
+        return Ok(None);
+    };
+    let Some(own) = model
+        .sensitivity_key(pkg, variant)
+        .context(SensitivitySnafu {
+            variant: &variant.name,
+        })?
+    else {
+        return Ok(None);
+    };
+    let mut parts = vec![own];
+    for dep in model.package_closure(&pkg.depends) {
+        if let Some(key) = instance_key(model, &dep, variant)?
+            && !parts.contains(&key)
+        {
+            parts.push(key);
+        }
+    }
+    Ok(Some(parts.join("+")))
+}
+
 pub fn variant_addr(name: &str) -> String {
     format!("//variants/{name}")
 }
@@ -311,41 +355,61 @@ fn lowering_pins(model: &ProjectModel, schema: &mut Schema) -> Result<()> {
     for (at, kind, pin) in pins {
         let at_addr = addr(&at)?;
         schema.remove_require(&at_addr);
-        let (registry, repo) = model
-            .image_location(&pin.vendor, &pin.name)
-            .unwrap_or_default();
-        let element = if let Some(digest) = &pin.digest {
-            let uri = format!("{}/{repo}:v{}", registry.trim_end_matches('/'), pin.version);
-            let reference = digest.strip_prefix("sha256:").unwrap_or(digest);
-            Element::builder()
-                .addr(at_addr.clone())
-                .kind(kind)
-                .config(BTreeMap::from([
-                    ("uri".to_string(), json!(uri)),
-                    ("ref".to_string(), json!(reference)),
-                ]))
-                .build()
-        } else {
-            let path = pin
-                .local_path
-                .as_ref()
-                .map(|p| model.path(p))
-                .unwrap_or_default();
-            // A kit archive goes through the `kit-image` source, which selects the platform and
-            // unpacks the layers; the SDK archive is loaded into the container runtime whole.
-            let kind = if kind == "kit-image" { kind } else { "local" };
-            Element::builder()
-                .addr(at_addr.clone())
-                .kind(kind)
-                .config(BTreeMap::from([(
-                    "path".to_string(),
-                    json!(path.to_string_lossy()),
-                )]))
-                .build()
-        };
+        let element = pin_element(model, &at_addr, kind, pin);
         schema.add_source(&at_addr, &element);
     }
     Ok(())
+}
+
+/// The kit-override pin of external kit `vendor`/`name`, as the source lowering puts in place of
+/// its requirement, or `None` when the kit is not pinned.
+pub fn kit_pin_element(model: &ProjectModel, vendor: &str, name: &str) -> Result<Option<Element>> {
+    let Some(pin) = model
+        .overrides
+        .kit_override
+        .iter()
+        .find(|pin| pin.vendor == vendor && pin.name == name)
+    else {
+        return Ok(None);
+    };
+    let at = addr(&kit_addr(vendor, name))?;
+    Ok(Some(pin_element(model, &at, "kit-image", pin)))
+}
+
+/// The pre-resolved source for `pin` at `at_addr`; `kind` is the source kind of a registry pin.
+fn pin_element(model: &ProjectModel, at_addr: &Addr, kind: &str, pin: &ImagePin) -> Element {
+    let (registry, repo) = model
+        .image_location(&pin.vendor, &pin.name)
+        .unwrap_or_default();
+    if let Some(digest) = &pin.digest {
+        let uri = format!("{}/{repo}:v{}", registry.trim_end_matches('/'), pin.version);
+        let reference = digest.strip_prefix("sha256:").unwrap_or(digest);
+        Element::builder()
+            .addr(at_addr.clone())
+            .kind(kind)
+            .config(BTreeMap::from([
+                ("uri".to_string(), json!(uri)),
+                ("ref".to_string(), json!(reference)),
+            ]))
+            .build()
+    } else {
+        let path = pin
+            .local_path
+            .as_ref()
+            .map(|p| model.path(p))
+            .unwrap_or_default();
+        // A kit archive goes through the `kit-image` source, which selects the platform and
+        // unpacks the layers; the SDK archive is loaded into the container runtime whole.
+        let kind = if kind == "kit-image" { kind } else { "local" };
+        Element::builder()
+            .addr(at_addr.clone())
+            .kind(kind)
+            .config(BTreeMap::from([(
+                "path".to_string(),
+                json!(path.to_string_lossy()),
+            )]))
+            .build()
+    }
 }
 
 struct Lowering<'a> {
@@ -576,7 +640,7 @@ impl Lowering<'_> {
                 let Some(pkg) = model.packages.get(&name) else {
                     continue;
                 };
-                let Some(key) = self.instance_key(&name, variant)? else {
+                let Some(key) = instance_key(self.model, &name, variant)? else {
                     continue;
                 };
                 let depends =
@@ -602,34 +666,6 @@ impl Lowering<'_> {
             }
         }
         Ok(instances)
-    }
-
-    /// The key of the build of package `name` that `variant` uses, or `None` for the shared
-    /// build. A variant-sensitive package is keyed by its own sensitivity key, extended by the
-    /// keys of the dependencies it builds against when those differ, so that variants that
-    /// share the package's key but not its dependencies' get separate builds.
-    fn instance_key(&self, name: &str, variant: &crate::model::Variant) -> Result<Option<String>> {
-        let model = self.model;
-        let Some(pkg) = model.packages.get(name) else {
-            return Ok(None);
-        };
-        let Some(own) = model
-            .sensitivity_key(pkg, variant)
-            .context(SensitivitySnafu {
-                variant: &variant.name,
-            })?
-        else {
-            return Ok(None);
-        };
-        let mut parts = vec![own];
-        for dep in model.package_closure(&pkg.depends) {
-            if let Some(key) = self.instance_key(&dep, variant)?
-                && !parts.contains(&key)
-            {
-                parts.push(key);
-            }
-        }
-        Ok(Some(parts.join("+")))
     }
 
     /// Every external kit, as a reference and as source addresses.
@@ -669,7 +705,7 @@ impl Lowering<'_> {
             .into_iter()
             .map(|name| {
                 let key = match variant {
-                    Some(variant) => self.instance_key(&name, variant)?,
+                    Some(variant) => instance_key(self.model, &name, variant)?,
                     None => None,
                 };
                 Ok(Named {

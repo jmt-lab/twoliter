@@ -4557,6 +4557,7 @@ dependencies = [
  "bottlerocket-variant",
  "build-scripts",
  "buildsys",
+ "buildsys-config",
  "clap",
  "edo",
  "edo-core",

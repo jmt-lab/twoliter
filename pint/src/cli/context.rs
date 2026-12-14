@@ -65,7 +65,7 @@ pub(super) async fn create_context(
     target: &str,
     extra: Vec<(String, String)>,
     mode: LockMode,
-) -> crate::Result<Context> {
+) -> crate::Result<(Context, ProjectModel)> {
     let Lowered {
         model,
         schema,
@@ -148,7 +148,7 @@ pub(super) async fn create_context(
         .await
         .map_err(Box::new)
         .context(EdoSnafu)?;
-    Ok(ctx)
+    Ok((ctx, model))
 }
 
 #[cfg(test)]
@@ -210,7 +210,7 @@ mod legacy_test {
     async fn legacy_context_reuses_twoliter_lock() {
         let (dir, root) = crate::test_util::project_copy("local-kit");
         let lock = std::fs::read(root.join(crate::load::v3::TWOLITER_LOCK)).unwrap();
-        let ctx = create_context(
+        let (ctx, _) = create_context(
             &args(&root, &dir.path().join("storage")),
             "<test>",
             Vec::new(),
@@ -264,7 +264,7 @@ mod legacy_test {
         let model = load(&root, &Default::default()).unwrap().model;
         let out = dir.path().join("migrated");
         crate::migrate::write_v3(&model, &out).unwrap();
-        let ctx = create_context(
+        let (ctx, _) = create_context(
             &args(&out, &dir.path().join("storage")),
             "<test>",
             Vec::new(),

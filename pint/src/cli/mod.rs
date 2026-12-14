@@ -1,6 +1,7 @@
 //! The `pint` command line.
 
 mod context;
+pub mod export;
 
 use crate::load::{LoadOptions, SchemaVersion, load};
 use crate::model::ValidateOptions;
@@ -54,6 +55,8 @@ pub enum Command {
     Build(Build),
     /// Fetch the sources of an address without building it.
     Fetch(Fetch),
+    /// Copy what a build produced from edo storage into another layout.
+    Export(Export),
     /// Resolve the SDK and external kits and write `edo.lock.json`, or `Twoliter.lock` for a
     /// legacy project.
     Update,
@@ -67,6 +70,19 @@ pub enum Command {
 
 #[derive(Parser, Debug)]
 pub struct Build {
+    /// Also copy the build's artifacts into twoliter's `build/` layout (`pint export`).
+    #[arg(long)]
+    pub legacy_layout: bool,
+    #[command(subcommand)]
+    pub target: BuildTarget,
+}
+
+#[derive(Parser, Debug)]
+pub struct Export {
+    /// Copy into twoliter's layout: `build/rpms/`, `build/kits/`, `build/images/`, and
+    /// `build/external-kits/`. The only layout so far, and required.
+    #[arg(long, required = true)]
+    pub legacy_layout: bool,
     #[command(subcommand)]
     pub target: BuildTarget,
 }
@@ -153,6 +169,9 @@ pub enum Error {
 
     #[snafu(display("failed to update the lock of {}: {message}", path.display()))]
     LegacyUpdate { path: PathBuf, message: String },
+
+    #[snafu(display("failed to export into {}: {message}", path.display()))]
+    Export { path: PathBuf, message: String },
 }
 
 /// Parses `KEY=VALUE`.
@@ -216,14 +235,26 @@ async fn run_command(args: &Args) -> crate::Result<()> {
             let Some((addr, target)) = build_addr(args, &build.target)? else {
                 return Ok(());
             };
-            let ctx = create_context(args, &addr, target.args.clone(), LockMode::Locked).await?;
+            let (ctx, model) =
+                create_context(args, &addr, target.args.clone(), LockMode::Locked).await?;
             ctx.run(&parse_addr(&addr)?)
                 .await
                 .map_err(Box::new)
                 .context(EdoSnafu)?;
+            if build.legacy_layout {
+                export::export(&ctx, &model, &build.target).await?;
+            }
+        }
+        Command::Export(e) => {
+            let Some((addr, target)) = build_addr(args, &e.target)? else {
+                return Ok(());
+            };
+            let (ctx, model) =
+                create_context(args, &addr, target.args.clone(), LockMode::Locked).await?;
+            export::export(&ctx, &model, &e.target).await?;
         }
         Command::Fetch(fetch) => {
-            let ctx =
+            let (ctx, _) =
                 create_context(args, &fetch.addr, fetch.args.clone(), LockMode::Locked).await?;
             ctx.fetch(&parse_addr(&fetch.addr)?)
                 .await
@@ -514,6 +545,18 @@ mod test {
             Command::Debug(Debug::Model)
         ));
         assert!(matches!(parse(&["update"]).command, Command::Update));
+        let Command::Export(export) =
+            parse(&["export", "--legacy-layout", "kit", "core-kit"]).command
+        else {
+            panic!("expected export");
+        };
+        assert!(matches!(export.target, BuildTarget::Kit(_)));
+        assert!(Args::try_parse_from(["pint", "export", "kit", "core-kit"]).is_err());
+        let Command::Build(build) = parse(&["build", "--legacy-layout", "package", "p"]).command
+        else {
+            panic!("expected build");
+        };
+        assert!(build.legacy_layout);
         assert!(Args::try_parse_from(["pint", "build", "image", "x"]).is_err());
         assert!(Args::try_parse_from(["pint", "fetch", "//x", "-a", "novalue"]).is_err());
     }

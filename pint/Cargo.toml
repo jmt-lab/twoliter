@@ -49,6 +49,7 @@ sha2_0_11.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+buildsys-config = { version = "0.1", path = "../tools/buildsys-config" }
 object = { workspace = true, features = ["write"] }
 
 [lints]

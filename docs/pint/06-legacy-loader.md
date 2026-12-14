@@ -148,13 +148,32 @@ materializes artifacts from edo storage into twoliter's layout:
 ```
 build/rpms/<package>/*.rpm
 build/kits/<kit>/<arch>/...
+build/kits/<kit>/<kit>-v<version>-<build-id>-<arch>.tar
 build/images/<arch>-<variant>/<version>-<build-id>/...   (plus the `latest` symlink)
 build/external-kits/<vendor>/<kit>/<arch>/...
 ```
 
 Exact paths are taken from twoliter's `Makefile.toml` and `buildsys` constants and asserted by a
-test. The purpose is that `twoliter publish` / `cargo make ami` / `repo` can consume pint-built
-artifacts during the transition.
+test: the directories are `Makefile.toml`'s `BUILDSYS_{PACKAGES,KITS,IMAGES,EXTERNAL_KITS}_DIR`,
+read from the embedded copy in `build-scripts`, and the paths under them come from
+`buildsys::layout` and `twoliter_project::external_kit_dir`, which buildsys and twoliter use
+themselves.
+
+A target exports what twoliter's task for it leaves under `build/`: `package` exports the
+package and the packages it depends on, `kit` the kit, the local kits it depends on, and their
+packages, and `variant` the images, its packages, and its kits; the local kits that those
+packages build against, their packages, and every external kit the build pulled (or that a
+`kit-override` pins), come along. A variant's variant-sensitive packages come from the keyed
+build it installs. The build id of `<version>-<build-id>` comes from the same `git describe`
+that `pint build` uses. `external-kit-metadata.json`, which `twoliter fetch` writes, is not
+exported.
+
+Each kit also gets the OCI archive `rpm2kit` writes, which `twoliter publish-kit` pushes,
+rebuilt from the stored kit image: the same layers, config, and metadata label, with the layers
+in the kit's package order. Every package, kit, and variant directory (and the kit's earlier
+archives for the arch) is removed before it is written, as buildsys cleans its outputs, so
+files from an earlier build do not linger. The purpose is that `twoliter publish` /
+`cargo make ami` / `repo` can consume pint-built artifacts during the transition.
 
 ## Failure behavior
 
