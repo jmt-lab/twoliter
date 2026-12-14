@@ -311,6 +311,43 @@ impl ProjectModel {
         }
     }
 
+    /// The model with what depends on its front-end and checkout taken out, so that the models of
+    /// one project in two formats compare equal: the origin and root are cleared, override paths
+    /// are made relative to the root, unordered lists are sorted, and each package's inputs drop
+    /// the file that describes the package (`Cargo.toml` or `package.toml`).
+    pub fn normalized(&self) -> ProjectModel {
+        let mut model = self.clone();
+        model.origin = Origin::V3;
+        model.root = PathBuf::new();
+        model
+            .external_kits
+            .sort_by(|a, b| (&a.vendor, &a.name).cmp(&(&b.vendor, &b.name)));
+        model
+            .overrides
+            .kit_override
+            .sort_by(|a, b| (&a.vendor, &a.name).cmp(&(&b.vendor, &b.name)));
+        let pins = model
+            .overrides
+            .kit_override
+            .iter_mut()
+            .chain(model.overrides.sdk_override.as_mut());
+        for pin in pins {
+            if let Some(local) = &mut pin.local_path
+                && let Ok(rel) = local.strip_prefix(&self.root)
+            {
+                *local = rel.to_path_buf();
+            }
+        }
+        for pkg in model.packages.values_mut() {
+            let item_files = [
+                pkg.dir.join(crate::load::legacy::cargo::CARGO_TOML),
+                pkg.dir.join(crate::load::v3::PACKAGE_TOML),
+            ];
+            pkg.inputs.files.retain(|f| !item_files.contains(f));
+        }
+        model
+    }
+
     /// `roots` plus every in-repo package they transitively depend on.
     pub fn package_closure<'a>(
         &self,

@@ -11,6 +11,7 @@ pub mod error;
 pub mod fingerprint;
 pub mod load;
 pub mod lower;
+pub mod migrate;
 pub mod model;
 pub mod source;
 #[cfg(test)]

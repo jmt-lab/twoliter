@@ -1,0 +1,130 @@
+{
+  "root": "$ROOT",
+  "origin": {
+    "kind": "legacy",
+    "schema_version": 1
+  },
+  "release-version": "1.0.0",
+  "project-vendor": "Bottlerocket",
+  "sdk": {
+    "name": "bottlerocket-sdk",
+    "vendor": "bottlerocket",
+    "version": "=0.66.0"
+  },
+  "vendors": {
+    "bottlerocket": {
+      "registry": "this-definitely-wont-resolve/bottlerocket"
+    }
+  },
+  "external-kits": [],
+  "packages": {
+    "inner-pkg": {
+      "name": "inner-pkg",
+      "rpm-name": "inner-pkg",
+      "dir": "packages/inner-pkg",
+      "spec": "inner-pkg.spec",
+      "depends": [],
+      "kits": [],
+      "external-files": [],
+      "source-groups": [],
+      "variant-sensitive": null,
+      "package-features": [],
+      "module-signing": false,
+      "releases-url": null,
+      "inputs": {
+        "files": [
+          "packages/inner-pkg/Cargo.toml",
+          "packages/inner-pkg/inner-pkg.spec"
+        ]
+      }
+    }
+  },
+  "kits": {
+    "wrapper-kit": {
+      "name": "wrapper-kit",
+      "vendor": "bottlerocket",
+      "dir": "kits/wrapper-kit",
+      "packages": [
+        "inner-pkg"
+      ],
+      "kits": []
+    }
+  },
+  "variants": {
+    "inner-variant": {
+      "name": "inner-variant",
+      "dir": "variants/inner-variant",
+      "manifest": {
+        "included-packages": [],
+        "image-layout": {
+          "data-image-size-gib": 1,
+          "publish-image-size-hint-gib": 22,
+          "partition-plan": "split"
+        },
+        "kernel-parameters": [],
+        "image-features": {
+          "grub-set-private-var": true,
+          "systemd-networkd": true,
+          "uefi-secure-boot": true,
+          "xfs-data-partition": true
+        }
+      },
+      "local-packages": [],
+      "kits": []
+    },
+    "wrapper-variant": {
+      "name": "wrapper-variant",
+      "dir": "variants/wrapper-variant",
+      "manifest": {
+        "included-packages": [
+          "inner-pkg"
+        ],
+        "image-layout": {
+          "data-image-size-gib": 1,
+          "publish-image-size-hint-gib": 22,
+          "partition-plan": "split"
+        },
+        "kernel-parameters": [],
+        "image-features": {
+          "grub-set-private-var": true,
+          "systemd-networkd": true,
+          "uefi-secure-boot": true,
+          "xfs-data-partition": true
+        },
+        "guest-images": {
+          "inner-variant": "/usr/share/bottlerocket/guests/inner"
+        }
+      },
+      "local-packages": [],
+      "kits": [
+        "wrapper-kit"
+      ]
+    }
+  },
+  "lock": null,
+  "overrides": {
+    "vendor": {},
+    "kit-override": [],
+    "sdk-override": null,
+    "image": {
+      "bottlerocket": {
+        "bottlerocket-sdk": {
+          "registry": "public.ecr.aws/bottlerocket"
+        }
+      }
+    }
+  },
+  "storage": {
+    "lookaside": {
+      "url": "https://cache.bottlerocket.aws"
+    },
+    "build-cache": null,
+    "output-cache": null
+  },
+  "layout": {
+    "packages": "packages",
+    "kits": "kits",
+    "variants": "variants",
+    "sources": "sources"
+  }
+}

@@ -21,6 +21,9 @@ pub enum Error {
 
     #[snafu(display("failed to lower the project to edo: {source}"))]
     Lower { source: crate::lower::Error },
+
+    #[snafu(transparent)]
+    Migrate { source: crate::migrate::Error },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

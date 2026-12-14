@@ -257,6 +257,29 @@ mod legacy_test {
         assert_eq!(build, ["pint"]);
     }
 
+    /// A migrated project's edo.lock.json carries the requirements digest, so it builds locked.
+    #[tokio::test]
+    async fn migrated_lock_is_fresh() {
+        let (dir, root) = crate::test_util::project_copy("local-kit");
+        let model = load(&root, &Default::default()).unwrap().model;
+        let out = dir.path().join("migrated");
+        crate::migrate::write_v3(&model, &out).unwrap();
+        let ctx = create_context(
+            &args(&out, &dir.path().join("storage")),
+            "<test>",
+            Vec::new(),
+            LockMode::Locked,
+        )
+        .await
+        .unwrap();
+        let resolved = ctx.resolved_lock().unwrap();
+        assert!(
+            resolved
+                .content()
+                .contains_key(&Addr::parse("//bottlerocket-sdk").unwrap())
+        );
+    }
+
     #[tokio::test]
     async fn legacy_context_without_lock_asks_for_pint_update() {
         let (dir, root) = crate::test_util::project_copy("project1");

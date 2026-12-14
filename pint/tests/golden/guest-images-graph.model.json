@@ -1,0 +1,122 @@
+{
+  "root": "$ROOT",
+  "origin": {
+    "kind": "legacy",
+    "schema_version": 2
+  },
+  "release-version": "1.0.0",
+  "project-vendor": "Bottlerocket",
+  "sdk": {
+    "name": "bottlerocket-sdk",
+    "vendor": "bottlerocket",
+    "version": "=0.66.0"
+  },
+  "vendors": {
+    "bottlerocket": {
+      "registry": "public.ecr.aws/bottlerocket"
+    }
+  },
+  "external-kits": [],
+  "packages": {
+    "some-pkg": {
+      "name": "some-pkg",
+      "rpm-name": "some-pkg",
+      "dir": "packages/some-pkg",
+      "spec": "some-pkg.spec",
+      "depends": [],
+      "kits": [],
+      "external-files": [],
+      "source-groups": [],
+      "variant-sensitive": null,
+      "package-features": [],
+      "module-signing": false,
+      "releases-url": null,
+      "inputs": {
+        "files": [
+          "packages/some-pkg/Cargo.toml",
+          "packages/some-pkg/some-pkg.spec"
+        ]
+      }
+    }
+  },
+  "kits": {
+    "middle-kit": {
+      "name": "middle-kit",
+      "vendor": "bottlerocket",
+      "dir": "kits/middle-kit",
+      "packages": [],
+      "kits": []
+    }
+  },
+  "variants": {
+    "direct": {
+      "name": "direct",
+      "dir": "variants/direct",
+      "manifest": {
+        "included-packages": [],
+        "image-layout": {
+          "data-image-size-gib": 1,
+          "publish-image-size-hint-gib": 22,
+          "partition-plan": "split"
+        },
+        "kernel-parameters": []
+      },
+      "local-packages": [],
+      "kits": []
+    },
+    "host": {
+      "name": "host",
+      "dir": "variants/host",
+      "manifest": {
+        "included-packages": [],
+        "image-layout": {
+          "data-image-size-gib": 1,
+          "publish-image-size-hint-gib": 22,
+          "partition-plan": "split"
+        },
+        "kernel-parameters": [],
+        "guest-images": {
+          "direct": "/usr/share/bottlerocket/guests/direct"
+        }
+      },
+      "local-packages": [],
+      "kits": [
+        "middle-kit"
+      ]
+    },
+    "transitive": {
+      "name": "transitive",
+      "dir": "variants/transitive",
+      "manifest": {
+        "included-packages": [],
+        "image-layout": {
+          "data-image-size-gib": 1,
+          "publish-image-size-hint-gib": 22,
+          "partition-plan": "split"
+        },
+        "kernel-parameters": []
+      },
+      "local-packages": [],
+      "kits": []
+    }
+  },
+  "lock": null,
+  "overrides": {
+    "vendor": {},
+    "kit-override": [],
+    "sdk-override": null
+  },
+  "storage": {
+    "lookaside": {
+      "url": "https://cache.bottlerocket.aws"
+    },
+    "build-cache": null,
+    "output-cache": null
+  },
+  "layout": {
+    "packages": "packages",
+    "kits": "kits",
+    "variants": "variants",
+    "sources": "sources"
+  }
+}

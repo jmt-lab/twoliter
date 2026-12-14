@@ -1,0 +1,139 @@
+{
+  "root": "$ROOT",
+  "origin": {
+    "kind": "legacy",
+    "schema_version": 1
+  },
+  "release-version": "1.0.0",
+  "project-vendor": "Bottlerocket",
+  "sdk": {
+    "name": "bottlerocket-sdk",
+    "vendor": "bottlerocket",
+    "version": "=0.66.0"
+  },
+  "vendors": {
+    "bottlerocket": {
+      "registry": "twoliter.alpha"
+    }
+  },
+  "external-kits": [],
+  "packages": {
+    "hello-agent": {
+      "name": "hello-agent",
+      "rpm-name": "hello-agent",
+      "dir": "packages/hello-agent",
+      "spec": "hello-agent.spec",
+      "depends": [],
+      "kits": [],
+      "external-files": [],
+      "source-groups": [
+        "hello-agent"
+      ],
+      "variant-sensitive": null,
+      "package-features": [],
+      "module-signing": false,
+      "releases-url": null,
+      "inputs": {
+        "files": [
+          "packages/hello-agent/Cargo.toml",
+          "packages/hello-agent/hello-agent.service",
+          "packages/hello-agent/hello-agent.spec",
+          "packages/hello-agent/hello-agent.timer",
+          "sources/hello-agent/Cargo.toml",
+          "sources/hello-agent/build.rs",
+          "sources/hello-agent/src/main.rs"
+        ]
+      }
+    },
+    "hello-go": {
+      "name": "hello-go",
+      "rpm-name": "hello-go",
+      "dir": "packages/hello-go",
+      "spec": "hello-go.spec",
+      "depends": [],
+      "kits": [],
+      "external-files": [],
+      "source-groups": [
+        "hello-go"
+      ],
+      "variant-sensitive": null,
+      "package-features": [],
+      "module-signing": false,
+      "releases-url": null,
+      "inputs": {
+        "files": [
+          "packages/hello-go/Cargo.toml",
+          "packages/hello-go/hello-go.service",
+          "packages/hello-go/hello-go.spec",
+          "packages/hello-go/hello-go.timer",
+          "sources/hello-go/cmd/hello-go/main.go",
+          "sources/hello-go/go.mod"
+        ]
+      }
+    }
+  },
+  "kits": {},
+  "variants": {
+    "hello-ootb": {
+      "name": "hello-ootb",
+      "dir": "variants/hello-ootb",
+      "manifest": {
+        "included-packages": [
+          "release",
+          "kernel-6.1",
+          "docker-cli",
+          "docker-engine",
+          "docker-init",
+          "login",
+          "iputils",
+          "strace",
+          "chrony-tools",
+          "hello-agent",
+          "hello-go"
+        ],
+        "image-layout": {
+          "data-image-size-gib": 1,
+          "publish-image-size-hint-gib": 22,
+          "partition-plan": "split"
+        },
+        "kernel-parameters": [
+          "console=tty0",
+          "console=ttyS0,115200n8",
+          "net.ifnames=0",
+          "netdog.default-interface=eth0:dhcp4,dhcp6?",
+          "quiet"
+        ],
+        "image-features": {
+          "grub-set-private-var": true,
+          "systemd-networkd": true,
+          "uefi-secure-boot": true,
+          "xfs-data-partition": true
+        }
+      },
+      "local-packages": [
+        "hello-agent",
+        "hello-go"
+      ],
+      "kits": []
+    }
+  },
+  "lock": null,
+  "overrides": {
+    "vendor": {},
+    "kit-override": [],
+    "sdk-override": null
+  },
+  "storage": {
+    "lookaside": {
+      "url": "https://cache.bottlerocket.aws"
+    },
+    "build-cache": null,
+    "output-cache": null
+  },
+  "layout": {
+    "packages": "packages",
+    "kits": "kits",
+    "variants": "variants",
+    "sources": "sources"
+  }
+}

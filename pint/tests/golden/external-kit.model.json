@@ -1,0 +1,123 @@
+{
+  "root": "$ROOT",
+  "origin": {
+    "kind": "legacy",
+    "schema_version": 1
+  },
+  "release-version": "1.0.0",
+  "project-vendor": "Bottlerocket",
+  "sdk": {
+    "name": "bottlerocket-sdk",
+    "vendor": "bottlerocket",
+    "version": "=0.66.0"
+  },
+  "vendors": {
+    "bottlerocket": {
+      "registry": "public.ecr.aws/bottlerocket"
+    },
+    "custom-vendor": {
+      "registry": "definitely-wont-resolve"
+    }
+  },
+  "external-kits": [
+    {
+      "name": "core-kit",
+      "vendor": "custom-vendor",
+      "version": "=1.0.0"
+    }
+  ],
+  "packages": {
+    "pkg-b": {
+      "name": "pkg-b",
+      "rpm-name": "pkg-b",
+      "dir": "packages/pkg-b",
+      "spec": "pkg-b.spec",
+      "depends": [],
+      "kits": [],
+      "external-files": [],
+      "source-groups": [],
+      "variant-sensitive": null,
+      "package-features": [],
+      "module-signing": false,
+      "releases-url": null,
+      "inputs": {
+        "files": [
+          "packages/pkg-b/Cargo.toml",
+          "packages/pkg-b/pkg-b.spec",
+          "packages/pkg-b/pkg-b.txt"
+        ]
+      }
+    }
+  },
+  "kits": {
+    "extra-1-kit": {
+      "name": "extra-1-kit",
+      "vendor": "bottlerocket",
+      "dir": "kits/extra-1-kit",
+      "packages": [
+        "pkg-b"
+      ],
+      "kits": []
+    }
+  },
+  "variants": {
+    "hello-ootb": {
+      "name": "hello-ootb",
+      "dir": "variants/hello-ootb",
+      "manifest": {
+        "included-packages": [
+          "pkg-b"
+        ],
+        "image-layout": {
+          "data-image-size-gib": 1,
+          "publish-image-size-hint-gib": 22,
+          "partition-plan": "split"
+        },
+        "kernel-parameters": [],
+        "image-features": {
+          "grub-set-private-var": true,
+          "systemd-networkd": true,
+          "uefi-secure-boot": true,
+          "xfs-data-partition": true
+        }
+      },
+      "local-packages": [],
+      "kits": [
+        "extra-1-kit"
+      ]
+    }
+  },
+  "lock": {
+    "digest": "340a70f6522dd24ea72ce28a95e64d7e636ee6bf2d6cd471ae912c631cc07378",
+    "images": {
+      "//bottlerocket-sdk": {
+        "kind": "twoliter-image",
+        "uri": "public.ecr.aws/bottlerocket/bottlerocket-sdk:v0.66.0",
+        "digest": "twoliter:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+      },
+      "//kits/custom-vendor/core-kit": {
+        "kind": "kit-image",
+        "uri": "definitely-wont-resolve/core-kit:v1.0.0",
+        "digest": "twoliter:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+      }
+    }
+  },
+  "overrides": {
+    "vendor": {},
+    "kit-override": [],
+    "sdk-override": null
+  },
+  "storage": {
+    "lookaside": {
+      "url": "https://cache.bottlerocket.aws"
+    },
+    "build-cache": null,
+    "output-cache": null
+  },
+  "layout": {
+    "packages": "packages",
+    "kits": "kits",
+    "variants": "variants",
+    "sources": "sources"
+  }
+}

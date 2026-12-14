@@ -9,18 +9,24 @@ this.
   `pint/tests/golden/<project>.model.json`: the serialized `ProjectModel` from the legacy loader.
 - Run with `cargo test -p pint`. Regenerate with `PINT_BLESS=1`.
 - These catch loader regressions without building anything.
+- The tests load copies of the projects with `pint/tests/fixtures/<project>` added: a
+  `Twoliter.lock` where a project needs one to load (`external-kit` takes its SDK from it), and a
+  `Twoliter.toml` for `guest-images-graph`, a buildsys fixture without one
+  (`pint/tests/legacy_loader.rs`).
 
 ## 2. Round-trip tests
 
 For each reference project:
 
 ```
-legacy load -> M1 -> pint migrate (into a tempdir) -> v3 load -> M2
+legacy load -> M1 -> pint::migrate::write_v3 (into a tempdir) -> v3 load -> M2
 assert_eq!(M1.normalized(), M2.normalized())
 ```
 
-`normalized()` clears `origin`, sorts collections, and resolves relative paths. This proves the
-v3 schema can express everything a legacy project can.
+`normalized()` clears `origin` and `root`, sorts the unordered lists, makes override paths
+relative, and drops the item file (`Cargo.toml` or `package.toml`) from package inputs. This
+proves the v3 schema can express everything a legacy project can. The writer is a library
+function until `pint migrate` arrives in phase 4.
 
 ## 3. Differential build tests
 
