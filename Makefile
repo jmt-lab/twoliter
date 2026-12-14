@@ -76,6 +76,23 @@ pint-guard:
 	fi
 	@echo "pint-guard: ok"
 
+# Builds an external checkout with twoliter and with `pint build --legacy-layout`, in copies, and
+# compares the outputs (docs/pint/11 §3). TARGET is one or more `package:<name>`, `kit:<name>`, or
+# `variant:<name>`; the default is every kit.
+#   make pint-diff REPO=../bottlerocket-core-kit [TARGET=kit:bottlerocket-core-kit] [ARCH=x86_64]
+.PHONY: pint-diff
+pint-diff:
+	@if [ -z "$(REPO)" ]; then \
+		echo "usage: make pint-diff REPO=<checkout> [TARGET=<kind>:<name> ...] [ARCH=<arch>]" >&2; \
+		exit 2; \
+	fi
+	cargo build --release --locked -p twoliter -p pint -p pint-diff
+	"$(TOP)/target/release/pint-diff" $(if $(ARCH),--arch $(ARCH)) run \
+		--repo "$(abspath $(REPO))" \
+		--twoliter "$(TOP)/target/release/twoliter" \
+		--pint "$(TOP)/target/release/pint" \
+		$(foreach t,$(TARGET),--target $(t))
+
 .PHONY: check
 check: fmt clippy deny pint-guard attributions test integ
 

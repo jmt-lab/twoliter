@@ -47,18 +47,20 @@ with output equal to the PoC's.
 
 ## Phase 2: legacy loader
 
-- [ ] Legacy front-end: Twoliter.toml v1/v2, Twoliter.override, Twoliter.lock, Cargo metadata via
+- [x] Legacy front-end: Twoliter.toml v1/v2, Twoliter.override, Twoliter.lock, Cargo metadata via
       guppy and `buildsys::manifest` ([06](06-legacy-loader.md)).
-- [ ] Legacy state isolation under `build/pint/`.
-- [ ] `--legacy-layout` and `pint export`.
-- [ ] Golden model tests and the round-trip harness ([11](11-testing.md)).
-- [ ] Differential build harness.
+- [x] Legacy state isolation under `build/pint/`.
+- [x] `--legacy-layout` and `pint export`.
+- [x] Golden model tests and the round-trip harness ([11](11-testing.md)).
+- [x] Differential build harness.
 - [x] `bundle-modules` transform ([08](08-transforms.md#module-bundling)), pulled forward from
       phase 3 because core-kit needs it.
 
 **Exit:** `tests/projects/{local-kit,external-kit}` and the unmodified upstream core-kit and
 kernel-kit repos build with pint, pass differential tests against twoliter, and need no
-`just sync`.
+`just sync`. *Status:* the harness is in place
+(`cargo test -p integration-tests -- --ignored pint_diff`, `make pint-diff`); the differential
+runs themselves are still to be done and are what closes this phase.
 
 ## Phase 3: full build parity
 

@@ -3336,6 +3336,8 @@ dependencies = [
  "libc",
  "lzma-rs",
  "once_cell",
+ "pint",
+ "pint-diff",
  "rand 0.9.5",
  "regex",
  "reqwest",
@@ -4581,6 +4583,24 @@ dependencies = [
  "twoliter-project",
  "ukisys",
  "url",
+]
+
+[[package]]
+name = "pint-diff"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "flate2",
+ "pint",
+ "regex",
+ "reprosys",
+ "serde_json",
+ "sha2 0.11.0",
+ "tar",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "zstd 0.13.3",
 ]
 
 [[package]]

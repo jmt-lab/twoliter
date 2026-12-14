@@ -21,6 +21,8 @@ semver.workspace = true
 tokio = { workspace = true, features = ["fs", "process", "rt-multi-thread"] }
 toml.workspace = true
 twoliter = { workspace = true }
+pint = { path = "../../pint", artifact = "bin:pint" }
+pint-diff = { path = "../pint-diff" }
 advisory-checker = { workspace = true }
 which.workspace = true
 walkdir.workspace = true

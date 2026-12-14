@@ -44,6 +44,22 @@ Build the same checkout with `twoliter` and `pint --legacy-layout` and compare t
 Known nondeterminism (timestamps, build ids) is normalized by the comparison tool. Anything else
 counts as a failure.
 
+The comparison tool is the `tests/pint-diff` crate. Phase 2 compares what the legacy front-end
+builds: RPM headers (`rpm -qp --qf`, with only the dist-tag build timestamp normalized) and
+payloads (`rpm2cpio`, each file's mode and sha256), each kit's `primary.xml` package set, its
+RPMs, and its OCI archive (the ordered layer digests of each platform's manifest; an archive in
+one build only is a difference), and variant images through `reprosys`'s library comparison
+(`.qcow2` and `.vmdk` images are converted to raw with `qemu-img` first). `pint-diff run`
+copies a checkout twice, afresh on every run, builds one copy with twoliter and the other with
+`pint build --legacy-layout`, and compares them; `pint-diff compare` compares two built roots,
+and fails when nothing was compared.
+
+- `cargo test -p integration-tests -- --ignored pint_diff` runs it for `local-kit` and
+  `external-kit` (x86_64).
+- `make pint-diff REPO=<checkout> [TARGET=<kind>:<name> ...] [ARCH=...]` runs it against an
+  external checkout such as `bottlerocket-core-kit` or `bottlerocket-kernel-kit`; the default
+  target is every kit.
+
 ### Tiers
 
 - **Per PR (CI):** golden and round-trip tests, plus differential builds of `tests/projects/local-kit`

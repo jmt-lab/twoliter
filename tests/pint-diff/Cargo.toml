@@ -1,0 +1,23 @@
+[package]
+name = "pint-diff"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+clap = { workspace = true, features = ["derive"] }
+flate2.workspace = true
+pint = { version = "0.1", path = "../../pint" }
+regex.workspace = true
+reprosys = { version = "0.1", path = "../../tools/reprosys" }
+serde_json.workspace = true
+sha2_0_11.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+toml.workspace = true
+zstd.workspace = true
+
+[lints]
+workspace = true

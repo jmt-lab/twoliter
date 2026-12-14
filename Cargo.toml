@@ -46,6 +46,7 @@ members = [
     "pint",
 
     "tests/integration-tests",
+    "tests/pint-diff",
 ]
 
 [profile.release]
