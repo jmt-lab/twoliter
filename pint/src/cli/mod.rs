@@ -25,7 +25,8 @@ pub struct Args {
     /// The edo configuration file.
     #[arg(short, long, global = true)]
     pub config: Option<PathBuf>,
-    /// The edo storage directory; defaults to `<project>/.edo`.
+    /// The edo storage directory; defaults to `<project>/.edo`, or `<project>/build/pint` for a
+    /// legacy project.
     #[arg(short, long, global = true)]
     pub storage: Option<PathBuf>,
     /// The JSONL build-event log; `none` disables it. Defaults to `<storage>/events.jsonl`.

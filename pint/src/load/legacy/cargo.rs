@@ -11,10 +11,11 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 pub const CARGO_TOML: &str = "Cargo.toml";
+const CARGO_LOCK: &str = "Cargo.lock";
 /// The workspace manifest that twoliter still accepts when the project has no `Cargo.toml`.
 const DEPRECATED_WORKSPACE: &str = "variants/Cargo.toml";
-/// The `cargo metadata` output, under the pint state directory.
-pub const CARGO_METADATA: &str = "build/pint/cargo-metadata.json";
+/// The `cargo metadata` output, in pint's state directory ([`super::STATE_DIR`]).
+pub const CARGO_METADATA: &str = "cargo-metadata.json";
 
 /// The `[package.metadata]` tables that describe a build.
 const BUILD_TABLES: [(&str, BuildType); 3] = [
@@ -54,7 +55,11 @@ pub enum Error {
         source: std::io::Error,
     },
 
-    #[snafu(display("`cargo metadata` failed for {}: {stderr}", path.display()))]
+    #[snafu(display(
+        "`cargo metadata` failed for {}: {stderr}\n(pint does not modify the project's \
+         Cargo.lock; if it is out of date, update it with `cargo update --workspace --offline`)",
+        path.display()
+    ))]
     MetadataFailed { path: PathBuf, stderr: String },
 
     #[snafu(display("failed to write {}: {source}", path.display()))]
@@ -172,14 +177,31 @@ impl Workspace {
     fn graph(&mut self) -> Result<&CargoGraph> {
         if self.graph.is_none() {
             let manifest = self.manifest()?;
+            // pint leaves the project's files alone (D12), so an existing Cargo.lock is used
+            // `--locked`, and one that cargo has to create is removed again.
+            let lock = manifest.with_file_name(CARGO_LOCK);
+            let had_lock = lock.exists();
             // The same flags as twoliter's `Makefile.toml`; guppy adds `--all-features`.
+            let options: &[&str] = if had_lock {
+                &["--offline", "--locked"]
+            } else {
+                &["--offline"]
+            };
             let output = MetadataCommand::new()
                 .manifest_path(&manifest)
                 .current_dir(&self.root)
-                .other_options(["--offline"])
+                .other_options(options.iter().copied())
                 .cargo_command()
                 .output()
                 .context(MetadataRunSnafu { path: &manifest })?;
+            if !had_lock {
+                match std::fs::remove_file(&lock) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(e).context(WriteSnafu { path: &lock });
+                    }
+                    _ => {}
+                }
+            }
             ensure!(
                 output.status.success(),
                 MetadataFailedSnafu {
@@ -187,14 +209,21 @@ impl Workspace {
                     stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
                 }
             );
-            let path = self.root.join(CARGO_METADATA);
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).context(WriteSnafu { path: parent })?;
-            }
-            std::fs::write(&path, &output.stdout).context(WriteSnafu { path: &path })?;
-            let graph = CargoGraph::load(&path)
+            let path = self.root.join(super::STATE_DIR).join(CARGO_METADATA);
+            let json = String::from_utf8_lossy(&output.stdout).into_owned();
+            let graph = CargoGraph::parse(json, &path)
                 .map_err(Box::new)
                 .context(ManifestSnafu { path: &path })?;
+            // A copy for inspection, replaced whole so a concurrent load never reads part of it.
+            let parent = path.parent().expect("under the state directory");
+            std::fs::create_dir_all(parent).context(WriteSnafu { path: parent })?;
+            let mut tmp =
+                tempfile::NamedTempFile::new_in(parent).context(WriteSnafu { path: parent })?;
+            std::io::Write::write_all(&mut tmp, &output.stdout)
+                .context(WriteSnafu { path: tmp.path() })?;
+            tmp.persist(&path)
+                .map_err(|e| e.error)
+                .context(WriteSnafu { path: &path })?;
             self.graph = Some(graph);
         }
         Ok(self.graph.as_ref().expect("loaded above"))

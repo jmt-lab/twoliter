@@ -17,6 +17,13 @@ use std::sync::Arc;
 
 /// The edo storage directory of a v3 project, relative to its root.
 pub const STORAGE: &str = ".edo";
+/// The default edo storage directory of `model`.
+pub fn default_storage(model: &ProjectModel) -> PathBuf {
+    match model.origin {
+        Origin::V3 => model.path(STORAGE),
+        Origin::Legacy { .. } => model.path(crate::load::legacy::STATE_DIR),
+    }
+}
 
 /// A validated project lowered to edo, with its `edo.toml` overlays merged on top.
 pub(super) struct Lowered {
@@ -67,7 +74,7 @@ pub(super) async fn create_context(
     let storage = args
         .storage
         .clone()
-        .unwrap_or_else(|| model.root.join(STORAGE));
+        .unwrap_or_else(|| default_storage(&model));
     let verbosity = if args.trace {
         LogVerbosity::Trace
     } else if args.debug {
@@ -219,6 +226,35 @@ mod legacy_test {
             std::fs::read(root.join(crate::load::v3::TWOLITER_LOCK)).unwrap(),
             lock
         );
+    }
+
+    /// Without `--storage`, edo's storage goes to `build/pint/`.
+    #[tokio::test]
+    async fn legacy_state_defaults_to_build_pint() {
+        let (_dir, root) = crate::test_util::project_copy("local-kit");
+        let args = Args::try_parse_from([
+            "pint".as_ref(),
+            "--project".as_ref(),
+            root.as_os_str(),
+            "update".as_ref(),
+        ] as [&std::ffi::OsStr; 4])
+        .unwrap();
+        create_context(&args, "<test>", Vec::new(), LockMode::Locked)
+            .await
+            .unwrap();
+        // The event log is process-wide, so only the storage itself is checked.
+        let state: Vec<_> = std::fs::read_dir(root.join("build/pint"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .filter(|name| name != "cargo-metadata.json")
+            .collect();
+        assert!(!state.is_empty(), "edo storage is not under build/pint");
+        assert!(!root.join(STORAGE).exists());
+        let build: Vec<_> = std::fs::read_dir(root.join("build"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(build, ["pint"]);
     }
 
     #[tokio::test]

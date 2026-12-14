@@ -22,6 +22,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use twoliter_project::{ImageView, LockFile, ProjectView};
 
+/// pint's state directory in a legacy project, relative to its root: edo storage, the event log,
+/// and the `cargo metadata` output. twoliter's own `build/` directories are left alone (D12).
+pub const STATE_DIR: &str = "build/pint";
+
 /// The twoliter variable that names the HTTP lookaside cache.
 const LOOKASIDE_VAR: &str = "BUILDSYS_LOOKASIDE_CACHE";
 

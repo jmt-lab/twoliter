@@ -129,6 +129,8 @@ In legacy mode pint:
 - keeps all of its state under `<root>/build/pint/` (edo storage, logs, in-memory lock
   translation);
 - never writes `edo.lock.json` into the project;
+- runs `cargo metadata` with `--locked` when the project has a `Cargo.lock`, and removes the one
+  cargo creates when it has none, so the project's `Cargo.lock` is never written;
 - reads `Twoliter.lock` and writes it only on `pint update`, through `twoliter-project`, in the
   exact twoliter format, using a `TwoliterLockStore` plugged into edo
   ([15-edo-lock-store](15-edo-lock-store.md));
