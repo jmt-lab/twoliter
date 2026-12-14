@@ -353,6 +353,7 @@ use std::fmt::{self, Display};
 use std::fs;
 use std::fs::read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Debug, Snafu)]
 pub struct Error(error::Error);
@@ -360,19 +361,90 @@ type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug)]
 pub struct Manifest {
-    graph: PackageGraph,
+    graph: Arc<PackageGraph>,
     manifest_info: ManifestInfo,
+}
+
+/// A direct dependency of a manifest, from [`Manifest::direct_dependencies`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectDependency {
+    pub build_type: BuildType,
+    /// The `package-name` of a package, the `kit-name` of a kit, or else the Cargo name.
+    pub name: String,
+    /// Whether it is a `[build-dependencies]` entry, rather than only a `[dependencies]` one.
+    pub build: bool,
+}
+
+/// A `cargo metadata` dependency graph, parsed once and shared by every [`Manifest`] built from
+/// it with [`Manifest::with_graph`].
+#[derive(Debug, Clone)]
+pub struct CargoGraph(Arc<PackageGraph>);
+
+impl CargoGraph {
+    /// Reads the `cargo metadata` JSON at `cargo_metadata` and builds its dependency graph.
+    pub fn load(cargo_metadata: impl AsRef<Path>) -> Result<Self> {
+        Ok(Self(Arc::new(load_graph(cargo_metadata.as_ref())?)))
+    }
+
+    /// Builds the dependency graph from `cargo metadata` JSON already in memory; `origin` names
+    /// it in errors.
+    pub fn parse(json: impl Into<String>, origin: impl AsRef<Path>) -> Result<Self> {
+        Ok(Self(Arc::new(parse_graph(json.into(), origin.as_ref())?)))
+    }
 }
 
 impl Manifest {
     /// Extract the settings we understand from `Cargo.toml` and construct a dependency graph.
     pub fn new(manifest: impl AsRef<Path>, cargo_metadata: impl AsRef<Path>) -> Result<Self> {
+        Self::with_graph(manifest, &CargoGraph::load(cargo_metadata)?)
+    }
+
+    /// Like [`Manifest::new`], with a graph that was already loaded.
+    pub fn with_graph(manifest: impl AsRef<Path>, graph: &CargoGraph) -> Result<Self> {
         let manifest_info = ManifestInfo::new(manifest)?;
-        let graph = load_graph(cargo_metadata.as_ref())?;
         Ok(Self {
             manifest_info,
-            graph,
+            graph: graph.0.clone(),
         })
+    }
+
+    /// The direct dependencies of this manifest that are packages, kits, or variants, from both
+    /// `[build-dependencies]` and `[dependencies]`, sorted by build type and buildsys name.
+    pub fn direct_dependencies(&self) -> Result<Vec<DirectDependency>> {
+        let name = self.info().manifest_name();
+        let manifest_type = self.info().build_type()?;
+        let id = find_id(name, &self.graph, manifest_type)
+            .context(error::RootDependencyMissingSnafu { name })?;
+        let metadata = self
+            .graph
+            .metadata(&id)
+            .context(error::CargoPackageQuerySnafuSnafu { id: id.clone() })?;
+        let mut deps: BTreeMap<(BuildType, String), bool> = BTreeMap::new();
+        for link in metadata.direct_links() {
+            if link.dev_only() {
+                continue;
+            }
+            let to = link.to();
+            let Some(build_type) = [BuildType::Package, BuildType::Kit, BuildType::Variant]
+                .into_iter()
+                .find(|t| is_manifest_type(&to, *t))
+            else {
+                continue;
+            };
+            let name = match build_type {
+                BuildType::Kit => get_buildsys_kit_name(&to),
+                _ => get_buildsys_package_name(&to),
+            };
+            *deps.entry((build_type, name)).or_default() |= link.build().is_present();
+        }
+        Ok(deps
+            .into_iter()
+            .map(|((build_type, name), build)| DirectDependency {
+                build_type,
+                name,
+                build,
+            })
+            .collect())
     }
 
     /// List all packages that are package dependencies. That is, follow all dependencies in the cargo
@@ -715,22 +787,22 @@ impl ManifestInfo {
         }
     }
 
-    /// Helper methods to navigate the series of optional struct fields.
-    fn build_package(&self) -> Option<&BuildPackage> {
+    /// The `[package.metadata.build-*]` tables, if present.
+    pub fn build_package(&self) -> Option<&BuildPackage> {
         self.package
             .metadata
             .as_ref()
             .and_then(|m| m.build_package.as_ref())
     }
 
-    fn build_kit(&self) -> Option<&BuildKit> {
+    pub fn build_kit(&self) -> Option<&BuildKit> {
         self.package
             .metadata
             .as_ref()
             .and_then(|m| m.build_kit.as_ref())
     }
 
-    fn build_variant(&self) -> Option<&BuildVariant> {
+    pub fn build_variant(&self) -> Option<&BuildVariant> {
         self.package
             .metadata
             .as_ref()
@@ -871,15 +943,14 @@ fn load_graph(cargo_metadata: &Path) -> Result<PackageGraph> {
         fs::read_to_string(cargo_metadata).context(error::CargoMetadataReadSnafu {
             path: &cargo_metadata,
         })?;
-    let graph = CargoMetadata::parse_json(cargo_metadata_json_contents)
-        .context(error::CargoMetadataParseSnafu {
-            path: cargo_metadata,
-        })?
+    parse_graph(cargo_metadata_json_contents, cargo_metadata)
+}
+
+fn parse_graph(json: String, origin: &Path) -> Result<PackageGraph> {
+    Ok(CargoMetadata::parse_json(json)
+        .context(error::CargoMetadataParseSnafu { path: origin })?
         .build_graph()
-        .context(error::GraphBuildSnafu {
-            path: cargo_metadata,
-        })?;
-    Ok(graph)
+        .context(error::GraphBuildSnafu { path: origin })?)
 }
 
 /// List the workspace packages that set `module-signing = true`, by buildsys package name.
@@ -926,6 +997,18 @@ fn filter_map_to_name(top_manifest_name: &str, pkg_metadata: &PackageMetadata) -
         // Return the package override name, if it exists, or else the Cargo manifest name.
         Some(get_buildsys_package_name(pkg_metadata))
     }
+}
+
+/// Get the `package.metadata.build-kit.kit-name` value if there is one, otherwise return the Cargo
+/// manifest's package name. This is the same as `manifest_info.kit_name()`.
+fn get_buildsys_kit_name(pkg_metadata: &PackageMetadata) -> String {
+    pkg_metadata
+        .metadata_table()
+        .get("build-kit")
+        .and_then(|build_kit| build_kit.get("kit-name"))
+        .and_then(|kit_name| kit_name.as_str())
+        .unwrap_or_else(|| pkg_metadata.name())
+        .to_string()
 }
 
 /// Get the `package.metadata.build-package.package-name` value if there is one, otherwise return
@@ -1843,6 +1926,78 @@ mod test {
 
         fs::write(&output_path, output.stdout).unwrap();
         output_path
+    }
+
+    #[test]
+    fn test_direct_dependencies() {
+        let temp_dir = TempDir::new().unwrap();
+        let graph = CargoGraph::load(cargo_metadata_path(&temp_dir)).unwrap();
+        let deps = |name: &str| -> Vec<(BuildType, String, bool)> {
+            Manifest::with_graph(cargo_manifest(name), &graph)
+                .unwrap()
+                .direct_dependencies()
+                .unwrap()
+                .into_iter()
+                .map(|d| (d.build_type, d.name, d.build))
+                .collect()
+        };
+        assert_eq!(
+            deps("pkg-g"),
+            vec![
+                (BuildType::Package, "pkg-f".to_string(), false),
+                (BuildType::Kit, "core-kit".to_string(), true),
+            ]
+        );
+        // `pkg-a-1_27` is named by its `package-name`.
+        assert_eq!(
+            deps("core-kit"),
+            vec![(BuildType::Package, "pkg-a-1.27".to_string(), true)]
+        );
+    }
+
+    /// A `[dev-dependencies]` link is neither an RPM `Requires` nor a `BuildRequires`.
+    #[test]
+    fn test_direct_dependencies_skip_dev_dependencies() {
+        let temp_dir = TempDir::new().unwrap();
+        let project = temp_dir.path().join("local-kit");
+        let status = std::process::Command::new("cp")
+            .arg("-a")
+            .arg(test_projects_dir().join("local-kit"))
+            .arg(&project)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let pkg_g = project.join("packages/pkg-g/Cargo.toml");
+        let mut toml = fs::read_to_string(&pkg_g).unwrap();
+        toml.push_str("\n[dev-dependencies]\npkg-e = { path = \"../../packages/pkg-e\" }\n");
+        fs::write(&pkg_g, toml).unwrap();
+
+        let metadata = temp_dir.path().join("cargo_metadata.json");
+        let output = MetadataCommand::new()
+            .manifest_path(project.join("Cargo.toml"))
+            .current_dir(temp_dir.path())
+            .other_options(["--offline"])
+            .cargo_command()
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "cargo metadata failed {output:?}");
+        fs::write(&metadata, output.stdout).unwrap();
+
+        let graph = CargoGraph::load(&metadata).unwrap();
+        let deps: Vec<_> = Manifest::with_graph(&pkg_g, &graph)
+            .unwrap()
+            .direct_dependencies()
+            .unwrap()
+            .into_iter()
+            .map(|d| (d.build_type, d.name, d.build))
+            .collect();
+        assert_eq!(
+            deps,
+            vec![
+                (BuildType::Package, "pkg-f".to_string(), false),
+                (BuildType::Kit, "core-kit".to_string(), true),
+            ]
+        );
     }
 
     #[test]
