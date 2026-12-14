@@ -85,6 +85,13 @@ script!(RPMBUILD_BUILDDEP, "scripts", "rpmbuild-builddep", 0o755);
 script!(RPMBUILD_COLLECT, "scripts", "rpmbuild-collect", 0o755);
 script!(RPMBUILD_PACKAGE, "scripts", "rpmbuild-package", 0o755);
 script!(RPMBUILD_PREPARE, "scripts", "rpmbuild-prepare", 0o755);
+script!(
+    VENDOR_CARGO_MODULES,
+    "scripts",
+    "vendor-cargo-modules",
+    0o755
+);
+script!(VENDOR_GO_MODULES, "scripts", "vendor-go-modules", 0o755);
 
 static ALL: &[Script] = &[
     BUILDER_GROUP_SPEC,
@@ -124,6 +131,8 @@ static ALL: &[Script] = &[
     RPMBUILD_COLLECT,
     RPMBUILD_PACKAGE,
     RPMBUILD_PREPARE,
+    VENDOR_CARGO_MODULES,
+    VENDOR_GO_MODULES,
 ];
 
 /// Every embedded script and asset, for bulk staging and fingerprinting.

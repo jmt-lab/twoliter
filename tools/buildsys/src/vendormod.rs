@@ -21,95 +21,37 @@ use std::{env, fs};
 /// Configuration for language-specific vendoring behavior.
 pub(crate) struct VendorConfig {
     pub script_name: &'static str,
-    pub script_template: &'static str,
+    pub script: build_scripts::Script,
     pub docker_tool: &'static str,
     pub cache_dir: &'static str,
     pub cache_arg_name: &'static str,
 }
 
-// The following bash template scripts are intended to be run within a container
-// using the docker-go or docker-cargo tools found in this codebase.
+// The vendoring scripts live in `build-scripts` (`vendor-go-modules`, `vendor-cargo-modules`),
+// shared with pint, and run inside a container through the docker-go or docker-cargo tools
+// found in this codebase. Each inspects the top level directory found in the package upstream
+// archive and uses that as the default module path if no explicit path was provided. It then
+// untars the archive, vendors dependencies, creates a new archive of the vendor directory, and
+// names it the output path provided. If no output path was given, it defaults to
+// "bundled-{package-file-name}". Finally, it cleans up by removing the untar'd source code. The
+// upstream archive remains intact and both tar files can then be used during packaging.
 //
-// Each script inspects the top level directory found in the package upstream
-// archive and uses that as the default module path if no explicit path was
-// provided. It then untars the archive, vendors dependencies, creates a new
-// archive of the vendor directory, and names it the output path provided. If no
-// output path was given, it defaults to "bundled-{package-file-name}". Finally,
-// it cleans up by removing the untar'd source code. The upstream archive
-// remains intact and both tar files can then be used during packaging.
-//
-// These scripts exist as in-memory template string literals and are written to
-// temporary files in the package directory itself to enable buildsys to be as
-// portable as possible with no dependency on runtime paths. Since buildsys is
-// executed from the context of many different package directories, managing a
-// temporary file via this module prevents having to acquire the path of some
-// static script file on the host system.
+// The script is written to a temporary file in the package directory itself, which the
+// container mounts, so buildsys has no dependency on runtime paths.
 
 // Go vendoring configuration
-const GO_SCRIPT_TMPL: &str = r#"#!/bin/bash
-
-set -e
-
-toplevel=$(tar tf "__LOCAL_FILE_NAME__" | head -1)
-if [ -z "__MOD_DIR__" ] ; then
-    targetdir="${toplevel}"
-else
-    targetdir="__MOD_DIR__"
-fi
-
-tar xf "__LOCAL_FILE_NAME__"
-
-pushd "${targetdir}"
-    # Some upstreams ship a go.work (multi-module workspace); `go mod vendor`
-    # refuses to run in workspace mode, so use `go work vendor` when a go.work
-    # is present and fall back to `go mod vendor` otherwise.
-    if [ -f go.work ]; then
-        go list -mod=readonly ./... >/dev/null && go work vendor
-    else
-        go list -mod=readonly ./... >/dev/null && go mod vendor
-    fi
-popd
-
-tar czf "__OUTPUT__" "${targetdir}"/vendor
-rm -rf "${targetdir}"
-touch -r "__LOCAL_FILE_NAME__" "__OUTPUT__"
-"#;
-
 pub(crate) const GO_CONFIG: VendorConfig = VendorConfig {
     script_name: "docker-go-script.sh",
-    script_template: GO_SCRIPT_TMPL,
+    script: build_scripts::VENDOR_GO_MODULES,
     docker_tool: "docker-go",
     cache_dir: ".gomodcache",
     cache_arg_name: "--go-mod-cache",
 };
 
 // Rust vendoring configuration
-const RUST_SCRIPT_TMPL: &str = r#"#!/bin/bash
-
-set -e
-
-toplevel=$(tar tf "__LOCAL_FILE_NAME__" | head -1)
-if [ -z "__MOD_DIR__" ] ; then
-    targetdir="${toplevel}"
-else
-    targetdir="__MOD_DIR__"
-fi
-
-tar xf "__LOCAL_FILE_NAME__"
-
-pushd "${targetdir}"
-    mkdir -p .cargo
-    cargo metadata --locked --format-version 1 >/dev/null && cargo vendor --locked > .cargo/config.toml
-popd
-
-tar czf "__OUTPUT__" -C "${targetdir}" vendor .cargo/config.toml
-rm -rf "${targetdir}"
-touch -r "__LOCAL_FILE_NAME__" "__OUTPUT__"
-"#;
-
 pub(crate) const RUST_CONFIG: VendorConfig = VendorConfig {
     script_name: "docker-cargo-script.sh",
-    script_template: RUST_SCRIPT_TMPL,
+    script: build_scripts::VENDOR_CARGO_MODULES,
     docker_tool: "docker-cargo",
     cache_dir: ".cargo",
     cache_arg_name: "--cargo-home",
@@ -153,11 +95,7 @@ impl VendorMod {
 
         // Create and/or write the temporary script file to the package directory
         // using the script template string and placeholder variables.
-        let script_contents = config
-            .script_template
-            .replace("__LOCAL_FILE_NAME__", &local_file_name.to_string_lossy())
-            .replace("__MOD_DIR__", &mod_dir.to_string_lossy())
-            .replace("__OUTPUT__", &output_path_arg.to_string_lossy());
+        let command = vendor_command(config, local_file_name, mod_dir, output_path_arg);
         let script_path = package_dir.join(config.script_name);
 
         // Drop the reference after writing the file to avoid a "text busy" error
@@ -168,7 +106,7 @@ impl VendorMod {
             fs::set_permissions(&script_path, fs::Permissions::from_mode(0o777))
                 .context(error::SetFilePermissionsSnafu { path: &script_path })?;
             script_file
-                .write_all(script_contents.as_bytes())
+                .write_all(config.script.body.as_bytes())
                 .context(error::WriteFileSnafu { path: &script_path })?;
         }
 
@@ -177,7 +115,7 @@ impl VendorMod {
             package_dir,
             sdk,
             &root_dir.join(config.cache_dir),
-            &format!("./{}", config.script_name),
+            &command,
         );
         fs::remove_file(&script_path).context(error::RemoveFileSnafu { path: &script_path })?;
 
@@ -199,6 +137,19 @@ fn extract_file_name(url: &str) -> Result<PathBuf> {
         .next_back()
         .context(error::InputFileBadSnafu { path: url })?;
     Ok(name.into())
+}
+
+/// The command that runs the staged vendoring script, which `docker-go`/`docker-cargo` pass to
+/// `bash -c` in the container.
+fn vendor_command(config: &VendorConfig, archive: &Path, mod_dir: &Path, output: &Path) -> String {
+    let quote = |s: String| format!("'{}'", s.replace('\'', "'\\''"));
+    [
+        format!("./{}", config.script_name),
+        quote(format!("--archive={}", archive.display())),
+        quote(format!("--module-dir={}", mod_dir.display())),
+        quote(format!("--output={}", output.display())),
+    ]
+    .join(" ")
 }
 
 fn run_docker_tool(
@@ -271,39 +222,37 @@ mod test {
     }
 
     #[test]
-    fn test_go_script_template_substitution() {
-        let script = GO_SCRIPT_TMPL
-            .replace("__LOCAL_FILE_NAME__", "source-1.0.tar.gz")
-            .replace("__MOD_DIR__", "")
-            .replace("__OUTPUT__", "bundled-source-1.0.tar.gz");
-        assert!(script.contains("tar tf \"source-1.0.tar.gz\""));
-        assert!(script.contains("tar xf \"source-1.0.tar.gz\""));
-        assert!(script.contains("tar czf \"bundled-source-1.0.tar.gz\""));
-        assert!(script.contains("go mod vendor"));
-        assert!(script.contains("go work vendor"));
-        assert!(script.contains("if [ -f go.work ]"));
+    fn test_vendor_command() {
+        let command = vendor_command(
+            &GO_CONFIG,
+            Path::new("source-1.0.tar.gz"),
+            Path::new(""),
+            Path::new("bundled-source-1.0.tar.gz"),
+        );
+        assert_eq!(
+            command,
+            "./docker-go-script.sh '--archive=source-1.0.tar.gz' '--module-dir=' \
+             '--output=bundled-source-1.0.tar.gz'"
+        );
+        let command = vendor_command(
+            &RUST_CONFIG,
+            Path::new("it's.tar.gz"),
+            Path::new("subdir/module"),
+            Path::new("out.tar.gz"),
+        );
+        assert!(command.contains(r"'--archive=it'\''s.tar.gz'"), "{command}");
+        assert!(
+            command.contains("'--module-dir=subdir/module'"),
+            "{command}"
+        );
     }
 
     #[test]
-    fn test_rust_script_template_substitution() {
-        let script = RUST_SCRIPT_TMPL
-            .replace("__LOCAL_FILE_NAME__", "crate-2.0.tar.gz")
-            .replace("__MOD_DIR__", "")
-            .replace("__OUTPUT__", "bundled-crate-2.0.tar.gz");
-        assert!(script.contains("tar tf \"crate-2.0.tar.gz\""));
-        assert!(script.contains("tar xf \"crate-2.0.tar.gz\""));
-        assert!(script.contains("tar czf \"bundled-crate-2.0.tar.gz\""));
-        assert!(script.contains("cargo vendor --locked"));
-        assert!(script.contains(".cargo/config.toml"));
-    }
-
-    #[test]
-    fn test_script_template_with_mod_dir() {
-        let script = GO_SCRIPT_TMPL
-            .replace("__LOCAL_FILE_NAME__", "source.tar.gz")
-            .replace("__MOD_DIR__", "subdir/module")
-            .replace("__OUTPUT__", "bundled-source.tar.gz");
-        assert!(script.contains("if [ -z \"subdir/module\" ]"));
+    fn test_scripts() {
+        assert!(GO_CONFIG.script.body.contains("go mod vendor"));
+        assert!(GO_CONFIG.script.body.contains("go work vendor"));
+        assert!(RUST_CONFIG.script.body.contains("cargo vendor --locked"));
+        assert!(RUST_CONFIG.script.body.contains(".cargo/config.toml"));
     }
 
     #[test]

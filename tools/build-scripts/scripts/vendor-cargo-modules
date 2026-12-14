@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+#
+# Vendor the crates of an upstream archive into a second archive, for
+# `bundle-modules = ["rust"]` external files. buildsys runs it through
+# `docker-cargo`; pint runs it in the network-enabled SDK container.
+#
+# The crate directory defaults to the archive's top-level directory. The
+# archive is extracted next to itself, its crates are vendored with the
+# matching `.cargo/config.toml`, and both are archived to the output, which
+# takes the archive's mtime. The extracted tree is removed; the archive stays.
+#
+# Inputs:
+#   --archive=FILE       the upstream archive, in the working directory
+#   --module-dir=DIR     the crate directory in the archive; empty for its top level
+#   --output=FILE        the archive to write, in the working directory
+#   env CARGO_HOME, CARGO_TARGET_DIR   the Cargo home and target directory
+# Outputs:
+#   <output>
+# Tools:
+#   SDK: cargo, tar, touch
+
+set -e
+
+for opt in "$@"; do
+   optarg="${opt#*=}"
+   case "${opt}" in
+      --archive=*) archive="${optarg}" ;;
+      --module-dir=*) mod_dir="${optarg}" ;;
+      --output=*) output="${optarg}" ;;
+      *) echo "vendor-cargo-modules: unknown option '${opt}'" >&2; exit 2 ;;
+   esac
+done
+: "${archive:?--archive is required}"
+: "${output:?--output is required}"
+
+toplevel=$(tar tf "${archive}" | head -1)
+if [ -z "${mod_dir}" ] ; then
+    targetdir="${toplevel}"
+else
+    targetdir="${mod_dir}"
+fi
+tar xf "${archive}"
+pushd "${targetdir}"
+    mkdir -p .cargo
+    cargo metadata --locked --format-version 1 >/dev/null && cargo vendor --locked > .cargo/config.toml
+popd
+tar czf "${output}" -C "${targetdir}" vendor .cargo/config.toml
+rm -rf "${targetdir}"
+touch -r "${archive}" "${output}"

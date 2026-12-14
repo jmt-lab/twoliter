@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+#
+# Vendor the Go modules of an upstream archive into a second archive, for
+# `bundle-modules = ["go"]` external files. buildsys runs it through
+# `docker-go`; pint runs it in the network-enabled SDK container.
+#
+# The module directory defaults to the archive's top-level directory. The
+# archive is extracted next to itself, its modules are vendored, and
+# `<module-dir>/vendor` is archived to the output, which takes the archive's
+# mtime. The extracted tree is removed; the archive stays.
+#
+# Inputs:
+#   --archive=FILE       the upstream archive, in the working directory
+#   --module-dir=DIR     the module directory in the archive; empty for its top level
+#   --output=FILE        the archive to write, in the working directory
+#   env GOPATH, GOCACHE  the Go module and build caches
+# Outputs:
+#   <output>
+# Tools:
+#   SDK: go, tar, touch
+
+set -e
+
+for opt in "$@"; do
+   optarg="${opt#*=}"
+   case "${opt}" in
+      --archive=*) archive="${optarg}" ;;
+      --module-dir=*) mod_dir="${optarg}" ;;
+      --output=*) output="${optarg}" ;;
+      *) echo "vendor-go-modules: unknown option '${opt}'" >&2; exit 2 ;;
+   esac
+done
+: "${archive:?--archive is required}"
+: "${output:?--output is required}"
+
+toplevel=$(tar tf "${archive}" | head -1)
+if [ -z "${mod_dir}" ] ; then
+    targetdir="${toplevel}"
+else
+    targetdir="${mod_dir}"
+fi
+tar xf "${archive}"
+pushd "${targetdir}"
+    # Some upstreams ship a go.work (multi-module workspace); `go mod vendor`
+    # refuses to run in workspace mode, so use `go work vendor` when a go.work
+    # is present and fall back to `go mod vendor` otherwise.
+    if [ -f go.work ]; then
+        go list -mod=readonly ./... >/dev/null && go work vendor
+    else
+        go list -mod=readonly ./... >/dev/null && go mod vendor
+    fi
+popd
+tar czf "${output}" "${targetdir}"/vendor
+rm -rf "${targetdir}"
+touch -r "${archive}" "${output}"

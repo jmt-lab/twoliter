@@ -13,6 +13,7 @@ default = ["cli"]
 # Dependencies of the `buildsys` binary. The library (manifest parsing, input sets, and lookaside
 # naming) builds without them.
 cli = [
+    "dep:build-scripts",
     "dep:clap",
     "dep:duct",
     "dep:filetime",
@@ -38,6 +39,7 @@ path = "src/main.rs"
 required-features = ["cli"]
 
 [dependencies]
+build-scripts = { workspace = true, optional = true }
 bottlerocket-variant.workspace = true
 buildsys-config.workspace = true
 clap = { workspace = true, optional = true, features = ["derive", "env"] }

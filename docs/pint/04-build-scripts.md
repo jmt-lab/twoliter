@@ -32,6 +32,8 @@ tools/build-scripts/
     build-migrations                                                  # `migrationbuild`
     build-kmodkit                                                       # `kmodkitbuild`
     repack-variant-image                                                   # `imgrepack`
+    # extracted from buildsys's vendoring templates, run by docker-go / docker-cargo:
+    vendor-go-modules vendor-cargo-modules                            # `bundle-modules`
     tests/              # moved from twoliter/embedded/tests/; not shipped
   assets/
     builder-group.spec metadata.spec
