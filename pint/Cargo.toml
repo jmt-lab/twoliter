@@ -16,8 +16,10 @@ bottlerocket-variant = { version = "0.1", path = "../tools/bottlerocket-variant"
 build-scripts = { version = "0.1", path = "../tools/build-scripts" }
 buildsys = { version = "0.1", path = "../tools/buildsys", default-features = false }
 clap = { workspace = true, features = ["derive"] }
-edo = { version = "0.1", git = "https://github.com/awslabs/edo.git", rev = "39f0262fcebc159bd49d37c4a657dacfd9d26581" }
-edo-core = { version = "0.1", git = "https://github.com/awslabs/edo.git", rev = "39f0262fcebc159bd49d37c4a657dacfd9d26581" }
+# Temporary fork pin: jmt-lab/edo `feat/lock` is awslabs `main` 83cb285 plus the pluggable lock
+# store (D13). Return to an awslabs rev once `feat/lock` merges upstream (docs/pint/02).
+edo = { version = "0.1", git = "https://github.com/jmt-lab/edo.git", rev = "eb3a490f5c1df2641c507158b78a5c14afa24d3e" }
+edo-core = { version = "0.1", git = "https://github.com/jmt-lab/edo.git", rev = "eb3a490f5c1df2641c507158b78a5c14afa24d3e" }
 eif-builder = { version = "0.1", path = "../tools/eif-builder" }
 futures.workspace = true
 hex.workspace = true

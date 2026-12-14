@@ -2234,8 +2234,9 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 [[package]]
 name = "edo"
 version = "0.1.0"
-source = "git+https://github.com/awslabs/edo.git?rev=39f0262fcebc159bd49d37c4a657dacfd9d26581#39f0262fcebc159bd49d37c4a657dacfd9d26581"
+source = "git+https://github.com/jmt-lab/edo.git?rev=eb3a490f5c1df2641c507158b78a5c14afa24d3e#eb3a490f5c1df2641c507158b78a5c14afa24d3e"
 dependencies = [
+ "aho-corasick",
  "arc-handle",
  "async-compression",
  "async-recursion",
@@ -2279,12 +2280,13 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
 name = "edo-core"
 version = "0.1.0"
-source = "git+https://github.com/awslabs/edo.git?rev=39f0262fcebc159bd49d37c4a657dacfd9d26581#39f0262fcebc159bd49d37c4a657dacfd9d26581"
+source = "git+https://github.com/jmt-lab/edo.git?rev=eb3a490f5c1df2641c507158b78a5c14afa24d3e#eb3a490f5c1df2641c507158b78a5c14afa24d3e"
 dependencies = [
  "async-trait",
  "async_zip",
@@ -2315,6 +2317,7 @@ dependencies = [
  "url",
  "uuid",
  "which",
+ "zeroize",
 ]
 
 [[package]]

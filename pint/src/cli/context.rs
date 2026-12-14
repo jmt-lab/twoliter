@@ -1,14 +1,18 @@
 //! Setting up the edo context a command runs in.
 
-use super::{Args, EdoSnafu, LockSnafu, variables};
+use super::{Args, EdoSnafu, variables};
 use crate::error::{LowerSnafu, ValidationSnafu};
 use crate::load::load;
 use crate::load::v3::EDO_LOCK;
 use crate::model::{ProjectModel, ValidateOptions};
-use edo::context::{Addr, Context, Element, EventLog, LogVerbosity, Project, Schema};
-use snafu::{IntoError, ResultExt};
+use edo::context::{
+    Addr, Context, Element, EventLog, FileLockStore, LockMode, LockStore, LogVerbosity, Project,
+    ProjectOptions, Schema,
+};
+use snafu::ResultExt;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The edo storage directory of a v3 project, relative to its root.
 pub const STORAGE: &str = ".edo";
@@ -47,18 +51,18 @@ fn event_log(args: &Args, storage: &Path) -> EventLog {
 }
 
 /// Creates the edo context for building `target`, with pint's components registered and the
-/// project loaded. `locked` requires the lock to match; `pint update` resolves afresh instead.
+/// project loaded under the lock `mode`: `Locked` for builds, `Update` for `pint update`.
 pub(super) async fn create_context(
     args: &Args,
     target: &str,
     extra: Vec<(String, String)>,
-    locked: bool,
+    mode: LockMode,
 ) -> crate::Result<Context> {
     let Lowered {
         model,
         schema,
         warnings,
-    } = schema(args, locked)?;
+    } = schema(args, mode != LockMode::Update)?;
     let storage = args
         .storage
         .clone()
@@ -109,26 +113,72 @@ pub(super) async fn create_context(
 
     let mut project = Project::new(&model.root);
     project.schema_mut().merge(&schema);
-    // edo reuses a lock whose requirements match, which would leave `pint update` with the
-    // digests it already had. Without one it resolves afresh and writes a new lock; the old
-    // one is put back if that fails.
-    let lock = model.path(EDO_LOCK);
-    let previous = if locked {
-        None
-    } else {
-        match std::fs::read(&lock) {
-            Ok(bytes) => {
-                std::fs::remove_file(&lock).context(LockSnafu { path: &lock })?;
-                Some(bytes)
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(source) => return Err(LockSnafu { path: &lock }.into_error(source).into()),
-        }
-    };
-    let built = project.build(&ctx, locked).await;
-    if let (Err(_), Some(bytes)) = (&built, previous) {
-        std::fs::write(&lock, bytes).context(LockSnafu { path: &lock })?;
-    }
-    built.map_err(Box::new).context(EdoSnafu)?;
+    // `Update` resolves afresh and only stores on success, so a failed update leaves the
+    // existing lock untouched.
+    let store: Arc<dyn LockStore> = Arc::new(FileLockStore::new(model.path(EDO_LOCK)));
+    project
+        .build_with(
+            &ctx,
+            ProjectOptions {
+                mode,
+                store: Some(store),
+            },
+        )
+        .await
+        .map_err(Box::new)
+        .context(EdoSnafu)?;
     Ok(ctx)
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use clap::Parser;
+
+    fn copy_dir(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_dir(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    /// `Update` stores only after resolving, so an unreachable registry leaves the lock alone.
+    #[tokio::test]
+    async fn failed_update_keeps_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        copy_dir(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/projects/v3-local-kit"),
+            &root,
+        );
+        let lock = root.join(EDO_LOCK);
+        let sentinel = r#"{"digest":"sentinel","refs":{}}"#;
+        std::fs::write(&lock, sentinel).unwrap();
+        let storage = dir.path().join("storage");
+        let args = Args::try_parse_from([
+            "pint".as_ref(),
+            "--project".as_ref(),
+            root.as_os_str(),
+            "--storage".as_ref(),
+            storage.as_os_str(),
+            "--event-log".as_ref(),
+            "none".as_ref(),
+            "--vendor".as_ref(),
+            "bottlerocket=127.0.0.1:1/unreachable".as_ref(),
+            "update".as_ref(),
+        ] as [&std::ffi::OsStr; 10])
+        .unwrap();
+        let result = create_context(&args, "<update>", Vec::new(), LockMode::Update).await;
+        let err = result
+            .err()
+            .expect("update against an unreachable registry succeeded");
+        assert!(err.to_string().contains("oci registry"), "{err}");
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), sentinel);
+    }
 }

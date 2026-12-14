@@ -38,7 +38,9 @@ byte-identical (apart from known nondeterminism) before and after.
         [`3a6c842`](https://github.com/awslabs/edo/commit/3a6c842944d20c71e8d507c0c7409308c19d87f7),
         which pint pins, so pint bind-mounts its binary already.
       - Secrets are on [`jmt-lab/edo` `feat/secrets`](https://github.com/jmt-lab/edo/tree/feat/secrets).
-      - The lock store is on [`jmt-lab/edo` `feat/lock`](https://github.com/jmt-lab/edo/tree/feat/lock).
+      - The lock store is on [`jmt-lab/edo` `feat/lock`](https://github.com/jmt-lab/edo/tree/feat/lock), which pint
+        pins at `eb3a490` (a temporary fork pin), so the lock store is available to phase 2.
+        `pint update` resolves with `LockMode::Update` instead of deleting `edo.lock.json`.
 
 **Exit:** a v3 rendition of `bottlerocket-kernel-kit` builds packages and the kit from this repo,
 with output equal to the PoC's.

@@ -6,7 +6,7 @@ chosen, and the documents it affects.
 | # | Question | Decision | Affects |
 |---|---|---|---|
 | D1 | Where does pint live? | Repository root, `pint/`, next to `twoliter/`; not under `tools/`. | [02](02-crate-layout.md) |
-| D2 | How does pint depend on edo? | Git dependency on `awslabs/edo` pinned to a `rev`, bumped deliberately in its own PR. | [02](02-crate-layout.md) |
+| D2 | How does pint depend on edo? | Git dependency on `awslabs/edo` pinned to a `rev`, bumped deliberately in its own PR. Until the lock store merges upstream, the pin is the `jmt-lab/edo` `feat/lock` fork at `eb3a490`. | [02](02-crate-layout.md) |
 | D3 | How do in-container tools (`ukisys`, `eif-builder`, ...) reach the build container without bindeps? | pint is a multicall binary. It is bind-mounted read-only into the container when edo supports that, and copied into the staged `bin/` otherwise. | [03](03-multicall-tools.md), [13](13-edo-host-mounts.md) |
 | D4 | How are secrets (module-signing key, sbkeys) passed to containers? | Add secret-mount support to edo's container environment. pint consumes it. | [09](09-secrets.md), [14](14-edo-secrets.md) |
 | D5 | What replaces `pubsys-setup`'s calls to the `tuftool` CLI? | Port those calls to the `tough` library. No external `tuftool` binary. | [10](10-host-commands.md) |

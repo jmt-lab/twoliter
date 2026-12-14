@@ -6,6 +6,7 @@ use crate::load::{LoadOptions, load};
 use crate::model::ValidateOptions;
 use clap::{Parser, Subcommand, ValueEnum};
 use context::create_context;
+use edo::context::LockMode;
 use snafu::{OptionExt, ResultExt, Snafu};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -147,12 +148,6 @@ pub enum Error {
     Edo {
         source: Box<edo::context::ContextError>,
     },
-
-    #[snafu(display("failed to update {}: {source}", path.display()))]
-    Lock {
-        path: PathBuf,
-        source: std::io::Error,
-    },
 }
 
 /// Parses `KEY=VALUE`.
@@ -216,21 +211,22 @@ async fn run_command(args: &Args) -> crate::Result<()> {
             let Some((addr, target)) = build_addr(args, &build.target)? else {
                 return Ok(());
             };
-            let ctx = create_context(args, &addr, target.args.clone(), true).await?;
+            let ctx = create_context(args, &addr, target.args.clone(), LockMode::Locked).await?;
             ctx.run(&parse_addr(&addr)?)
                 .await
                 .map_err(Box::new)
                 .context(EdoSnafu)?;
         }
         Command::Fetch(fetch) => {
-            let ctx = create_context(args, &fetch.addr, fetch.args.clone(), true).await?;
+            let ctx =
+                create_context(args, &fetch.addr, fetch.args.clone(), LockMode::Locked).await?;
             ctx.fetch(&parse_addr(&fetch.addr)?)
                 .await
                 .map_err(Box::new)
                 .context(EdoSnafu)?;
         }
         Command::Update => {
-            create_context(args, "<update>", Vec::new(), false).await?;
+            create_context(args, "<update>", Vec::new(), LockMode::Update).await?;
         }
         Command::Debug(Debug::Model) => {
             let project = load(&args.root()?, &args.load_options())?;

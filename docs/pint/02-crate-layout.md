@@ -35,6 +35,12 @@ tools/
   edo-core = { git = "https://github.com/awslabs/edo.git", rev = "<sha>" }
   ```
   Edo bumps go in dedicated PRs that run the full differential suite ([11](11-testing.md)).
+
+  **Temporary fork pin:** pint currently pins
+  [`jmt-lab/edo` `feat/lock`](https://github.com/jmt-lab/edo/tree/feat/lock) at `eb3a490`, which
+  is awslabs `main` (`83cb285`, host mounts and secrets) plus the pluggable `LockStore`,
+  `LockMode`, and `Project::build_with` that the legacy loader needs (D13). It goes back to an
+  awslabs rev once `feat/lock` merges upstream.
 - **Shared libraries:** normal (non-artifact) path dependencies on `buildsys`, `pcrsys`,
   `ukisys`, `eif-builder`, `pubsys`, `pubsys-config`, `pubsys-setup`, `reprosys`,
   `advisory-checker`, `amispec`, `update-metadata`, `bottlerocket-variant`, `parse-datetime`,
