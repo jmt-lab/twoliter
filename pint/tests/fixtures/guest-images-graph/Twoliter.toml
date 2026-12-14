@@ -1,0 +1,12 @@
+# guest-images-graph is a buildsys fixture without a project file; the pint tests add this one.
+schema-version = 2
+release-version = "1.0.0"
+project-vendor = "Bottlerocket"
+
+[sdk]
+name = "bottlerocket-sdk"
+vendor = "bottlerocket"
+version = "0.66.0"
+
+[vendor.bottlerocket]
+registry = "public.ecr.aws/bottlerocket"

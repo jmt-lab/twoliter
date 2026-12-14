@@ -2,7 +2,7 @@
 
 mod context;
 
-use crate::load::{LoadOptions, load};
+use crate::load::{LoadOptions, SchemaVersion, load};
 use crate::model::ValidateOptions;
 use clap::{Parser, Subcommand, ValueEnum};
 use context::create_context;
@@ -53,7 +53,8 @@ pub enum Command {
     Build(Build),
     /// Fetch the sources of an address without building it.
     Fetch(Fetch),
-    /// Resolve the SDK and external kits and write `edo.lock.json`.
+    /// Resolve the SDK and external kits and write `edo.lock.json`, or `Twoliter.lock` for a
+    /// legacy project.
     Update,
     /// Print the project model or the edo schema it lowers to.
     #[command(subcommand)]
@@ -148,6 +149,9 @@ pub enum Error {
     Edo {
         source: Box<edo::context::ContextError>,
     },
+
+    #[snafu(display("failed to update the lock of {}: {message}", path.display()))]
+    LegacyUpdate { path: PathBuf, message: String },
 }
 
 /// Parses `KEY=VALUE`.
@@ -225,9 +229,12 @@ async fn run_command(args: &Args) -> crate::Result<()> {
                 .map_err(Box::new)
                 .context(EdoSnafu)?;
         }
-        Command::Update => {
-            create_context(args, "<update>", Vec::new(), LockMode::Update).await?;
-        }
+        Command::Update => match crate::load::probe(&args.root()?)? {
+            SchemaVersion::V3 => {
+                create_context(args, "<update>", Vec::new(), LockMode::Update).await?;
+            }
+            SchemaVersion::Legacy(_) => update_legacy(args).await?,
+        },
         Command::Debug(Debug::Model) => {
             let project = load(&args.root()?, &args.load_options())?;
             warn(&project.warnings);
@@ -263,6 +270,41 @@ async fn run_command(args: &Args) -> crate::Result<()> {
         }
         Command::Tool(_) => unreachable!("handled before the runtime starts"),
     }
+    Ok(())
+}
+
+/// Writes `Twoliter.lock` with twoliter's own lock code, then checks that the project loads
+/// against it. That code reads only `Twoliter.toml` and `Twoliter.override`, so `--vendor` and
+/// `--override` are refused rather than silently ignored.
+async fn update_legacy(args: &Args) -> crate::Result<()> {
+    let root = args.root()?;
+    let path = root.join(crate::load::TWOLITER_TOML);
+    if !args.vendors.is_empty() || !args.overrides.is_empty() {
+        return Err(Error::LegacyUpdate {
+            path,
+            message: "--vendor and --override do not apply to a legacy project's update, \
+                      which resolves through Twoliter.toml and Twoliter.override; put the \
+                      redirect in Twoliter.override"
+                .to_string(),
+        }
+        .into());
+    }
+    let project =
+        twoliter_project::Project::load(&path)
+            .await
+            .map_err(|e| Error::LegacyUpdate {
+                path: path.clone(),
+                message: format!("{e:#}"),
+            })?;
+    project
+        .create_lock(&crate::source::OcilotResolver)
+        .await
+        .map_err(|e| Error::LegacyUpdate {
+            path: path.clone(),
+            message: format!("{e:#}"),
+        })?;
+    let lowered = context::schema(args, true)?;
+    warn(&lowered.warnings);
     Ok(())
 }
 

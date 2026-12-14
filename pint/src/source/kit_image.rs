@@ -100,7 +100,8 @@ impl KitMetadata {
 ///
 /// Mirrors edo-core's `ImageSource` (`uri`, `ref` digest, optional
 /// `platform`), or names a local OCI image layout with `path` (a
-/// `local-path` pin). `vendor`, `name`, and `version` are accepted for
+/// `local-path` pin). A `ref` of the form `twoliter:<digest>` is a
+/// `Twoliter.lock` digest ([`super::twoliter_image`]). `vendor`, `name`, and `version` are accepted for
 /// diagnostics and ignored, so the source can be constructed from a
 /// resolver-produced element (which only carries `uri` + `ref`).
 #[derive(Deserialize, Debug, Clone)]
@@ -108,7 +109,7 @@ struct KitImageConfig {
     #[serde(default)]
     uri: Option<String>,
     #[serde(rename = "ref", default)]
-    digest: Option<Digest>,
+    reference: Option<String>,
     #[serde(default)]
     path: Option<PathBuf>,
     #[serde(default)]
@@ -130,6 +131,8 @@ enum Origin {
     /// A registry image (e.g. `public.ecr.aws/bottlerocket/core-kit:v1.42.0`) with its
     /// expected merkle digest (matches edo-core's `ImageSource`).
     Registry { uri: String, digest: Digest },
+    /// A registry image locked by a legacy `Twoliter.lock`, with that lock's digest.
+    Twoliter { uri: String, digest: String },
     /// A local OCI image layout: a directory, or an uncompressed tar archive of one.
     Layout { path: PathBuf },
 }
@@ -148,8 +151,21 @@ impl FromElement for KitImageSource {
 
     async fn new(element: &Element, _ctx: &Context) -> Result<Self, error::Error> {
         let cfg: KitImageConfig = element.get()?;
-        let origin = match (cfg.uri, cfg.digest, cfg.path) {
-            (Some(uri), Some(digest), None) => Origin::Registry { uri, digest },
+        let origin = match (cfg.uri, cfg.reference, cfg.path) {
+            (Some(uri), Some(reference), None) => {
+                match super::twoliter_image::parse_twoliter_ref(&reference) {
+                    Some(digest) => Origin::Twoliter {
+                        uri,
+                        digest: digest.to_string(),
+                    },
+                    None => Origin::Registry {
+                        uri,
+                        digest: Digest::try_from(reference.as_str())
+                            .map_err(Box::new)
+                            .context(error::RefSnafu { reference })?,
+                    },
+                }
+            }
             (None, None, Some(path)) => Origin::Layout { path },
             _ => {
                 return error::ConfigSnafu {
@@ -182,6 +198,12 @@ impl SourceImpl for KitImageSource {
         let platform = self.platform.clone().unwrap_or_default();
         let (name, digest) = match &self.origin {
             Origin::Registry { uri, digest } => (uri.clone(), digest.clone()),
+            Origin::Twoliter { uri, digest } => (
+                uri.clone(),
+                super::twoliter_image::id_digest(digest)
+                    .map_err(Box::new)
+                    .context(error::TwoliterSnafu)?,
+            ),
             Origin::Layout { path } => (
                 path.display().to_string(),
                 super::oci_layout::digest(path)
@@ -200,7 +222,7 @@ impl SourceImpl for KitImageSource {
         let id = self.get_unique_id().await?;
         let platform = self.platform.clone().unwrap_or_default();
         match &self.origin {
-            Origin::Registry { uri, .. } => {
+            Origin::Registry { uri, .. } | Origin::Twoliter { uri, .. } => {
                 self.fetch_registry(log, storage, id, uri, platform).await
             }
             Origin::Layout { path } => fetch_layout(log, storage, id, path, platform).await,
@@ -222,18 +244,24 @@ impl KitImageSource {
         // Pull the manifest index and verify the merkle digest before
         // writing anything to storage.
         let index = Index::fetch(&uri).await.context(error::OciSnafu)?;
-        let mut hasher = Digest::builder();
-        for manifest in index.manifests().iter() {
-            hasher.update(manifest.digest().as_bytes());
-        }
-        let digest = hasher.build();
-        ensure!(
-            *id.digest() == digest,
-            error::DigestSnafu {
-                actual: digest.clone(),
-                expected: id.digest().clone(),
+        if let Origin::Twoliter { digest, .. } = &self.origin {
+            super::twoliter_image::verify(source, &index, digest)
+                .map_err(Box::new)
+                .context(error::TwoliterSnafu)?;
+        } else {
+            let mut hasher = Digest::builder();
+            for manifest in index.manifests().iter() {
+                hasher.update(manifest.digest().as_bytes());
             }
-        );
+            let digest = hasher.build();
+            ensure!(
+                *id.digest() == digest,
+                error::DigestSnafu {
+                    actual: digest.clone(),
+                    expected: id.digest().clone(),
+                }
+            );
+        }
 
         // Verify the metadata label on the platform-selected image
         // config before we materialize the layer, so a non-kit OCI image
@@ -539,6 +567,15 @@ pub mod error {
         },
         #[snafu(display("kit image source {addr} needs either `uri` and `ref`, or `path`"))]
         Config { addr: Addr },
+        #[snafu(display("invalid kit image `ref` '{reference}': {source}"))]
+        Ref {
+            reference: String,
+            source: Box<edo::storage::StorageError>,
+        },
+        #[snafu(display("{source}"))]
+        Twoliter {
+            source: Box<crate::source::twoliter_image::error::Error>,
+        },
         #[snafu(display("failed to read the OCI layout {}: {source}", path.display()))]
         LayoutIo {
             path: std::path::PathBuf,
@@ -684,6 +721,24 @@ mod tests {
             },
             platform,
         }
+    }
+
+    /// A `Twoliter.lock` digest stands in for the merkle digest in the id.
+    #[tokio::test]
+    async fn twoliter_digest_identifies_the_source() {
+        let digest = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=".to_string();
+        let src = KitImageSource {
+            origin: Origin::Twoliter {
+                uri: "public.ecr.aws/bottlerocket/core-kit:v1.42.0".to_string(),
+                digest: digest.clone(),
+            },
+            platform: None,
+        };
+        let id = src.get_unique_id().await.expect("id");
+        assert_eq!(
+            *id.digest(),
+            crate::source::twoliter_image::id_digest(&digest).unwrap()
+        );
     }
 
     /// Two `KitImageSource`s pointing at the same registry image but

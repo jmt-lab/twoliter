@@ -73,6 +73,56 @@ needed.
 `bundle-modules = ["go"|"rust"]` entries produce a vendoring transform node in front of the
 package ([08](08-transforms.md#module-bundling)).
 
+### Package, kit, and variant edges
+
+`cargo metadata` runs once (with twoliter's flags, `--offline --all-features`) on the workspace
+`Cargo.toml`, or, as twoliter allows, the deprecated `variants/Cargo.toml` when there is none
+(both is an error), and its output is kept at `build/pint/cargo-metadata.json`. Each `Cargo.toml` under `packages/`, `kits/`, and
+`variants/` is read with `buildsys::manifest::Manifest::with_graph` over that one graph, and its
+direct dependencies (`Manifest::direct_dependencies`) are classified by the dependency's build
+type:
+
+| Item | `[build-dependencies]` | `[dependencies]` |
+|---|---|---|
+| package | packages → `depends`, kits → `kits` | packages → `depends` (RPM `Requires`, which kits and variants that ship the package ship too) |
+| kit | packages → `packages`, kits → `kits` | kits → `kits` |
+| variant | packages → `local_packages`, kits → `kits` | kits → `kits` |
+
+Packages are keyed by their buildsys name (`package-name`, else the Cargo name), kits by
+`kit-name`, and variants by directory name, as buildsys names them.
+
+### `Twoliter.lock`
+
+`twoliter-project` reads the lock (`LockFile::read`) with twoliter's checks. The loader then
+checks it offline against `Twoliter.toml`: the declared SDK must be locked at its name, vendor,
+and version, and every declared kit must be locked. A mismatch fails with
+"`Twoliter.lock` is out of date: ...; run `pint update`". Kits that only the lock names (the
+dependencies of the declared ones) become external kits too, since twoliter fetches every
+locked kit, and a project that declares no SDK (it comes from its kits) takes it from the lock.
+
+The lock translates into the model's lock, keyed by address: the SDK as a `twoliter-image`
+source and each kit as a `kit-image` source, both with `ref = "twoliter:<digest>"`. The URI is the
+image's effective location (`Twoliter.override` applied), not the lock's `source`, which keeps
+the original vendor's. Both sources verify the pulled manifest list with
+`twoliter_project::manifest_digest`, the digest scheme twoliter locks with. edo's merkle digest
+cannot be derived from it offline, so the SDK uses pint's `twoliter-image` source rather than
+edo-core's `image`.
+
+`Twoliter.override` is keyed per image (`[<vendor>.<image>] registry/name`). The model carries it
+as `Overrides::image`, which v3 expresses as `[image.<vendor>.<image>]` in
+`Twoliter.override.toml`. Per-image redirects win over vendor redirects. For a v3 project that
+resolves through one, lowering gives the image a vendor of its own,
+`//vendor/<vendor>[-sdk]/<image>`.
+
+### Update flow
+
+- `pint build`, `fetch`, and `debug` hand the translated lock to edo through a
+  `TwoliterLockStore` in `LockMode::Frozen`, stamped with the project's requirements digest. edo
+  never resolves a legacy project, and the store's `store()` is an error naming `pint update`.
+- `pint update` calls `twoliter_project::Project::create_lock` with an `ocilot`-backed
+  `ImageResolver` (`OcilotResolver`), so `Twoliter.lock` is written byte for byte as
+  `twoliter update` writes it, then reloads the project against the new lock.
+
 ## State isolation (D12)
 
 In legacy mode pint:

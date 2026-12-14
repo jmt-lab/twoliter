@@ -157,11 +157,35 @@ pub struct Overrides {
     /// Pin of the SDK.
     #[serde(default)]
     pub sdk_override: Option<ImagePin>,
+    /// Per-image redirects by vendor, then image name: a legacy `Twoliter.override`, or
+    /// `[image.<vendor>.<name>]` in `Twoliter.override.toml`. They win over [`Self::vendor`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub image: BTreeMap<VendorName, BTreeMap<String, ImageOverride>>,
+}
+
+/// Where one image is pulled from instead of `<vendor registry>/<name>`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ImageOverride {
+    /// The registry to use instead of the vendor's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry: Option<String>,
+    /// The repository name to use instead of the image name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 impl Overrides {
     pub fn is_empty(&self) -> bool {
-        self.vendor.is_empty() && self.kit_override.is_empty() && self.sdk_override.is_none()
+        self.vendor.is_empty()
+            && self.kit_override.is_empty()
+            && self.sdk_override.is_none()
+            && self.image.is_empty()
+    }
+
+    /// The per-image redirect of image `name` from `vendor`, if any.
+    pub fn image(&self, vendor: &str, name: &str) -> Option<&ImageOverride> {
+        self.image.get(vendor).and_then(|images| images.get(name))
     }
 
     /// The pin for the external kit `vendor/name`, if any.
@@ -266,6 +290,25 @@ impl ProjectModel {
             .get(vendor)
             .or_else(|| self.vendors.get(vendor))
             .map(|v| v.registry.as_str())
+    }
+
+    /// Where image `name` from `vendor` is pulled from after overrides, as
+    /// `(registry, repository)`, or `None` for an unknown vendor without an image override.
+    pub fn image_location<'a>(&'a self, vendor: &str, name: &'a str) -> Option<(&'a str, &'a str)> {
+        let image = self.overrides.image(vendor, name);
+        let registry = image
+            .and_then(|o| o.registry.as_deref())
+            .or_else(|| self.registry(vendor))?;
+        let repo = image.and_then(|o| o.name.as_deref()).unwrap_or(name);
+        Some((registry, repo))
+    }
+
+    /// The lock file the project's origin uses.
+    pub fn lock_file(&self) -> &'static str {
+        match self.origin {
+            Origin::Legacy { .. } => crate::load::v3::TWOLITER_LOCK,
+            Origin::V3 => crate::load::v3::EDO_LOCK,
+        }
     }
 
     /// `roots` plus every in-repo package they transitively depend on.

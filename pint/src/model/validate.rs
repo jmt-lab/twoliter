@@ -75,18 +75,19 @@ pub enum ValidationError {
     #[snafu(display("sdk-override targets `{got}` but the project SDK is `{want}`"))]
     PinSdkMismatch { got: String, want: String },
 
-    #[snafu(display("{addr} is not in edo.lock.json; run `pint update` to resolve it"))]
-    Unlocked { addr: String },
+    #[snafu(display("{addr} is not in {lock}; run `pint update` to resolve it"))]
+    Unlocked { addr: String, lock: String },
 
     #[snafu(display(
-        "edo.lock.json resolved {addr} from {uri}, but vendor `{vendor}` now uses registry \
-         `{registry}`; run `pint update` to resolve it there"
+        "{lock} resolved {addr} from {uri}, but it is now pulled from `{registry}/{repo}`; run \
+         `pint update` to resolve it there"
     ))]
     LockedRegistry {
         addr: String,
+        lock: String,
         uri: String,
-        vendor: String,
         registry: String,
+        repo: String,
     },
 }
 
@@ -375,23 +376,27 @@ impl ProjectModel {
         Ok(())
     }
 
-    /// Each unpinned image must be locked, from its vendor's effective registry: the lock is
+    /// Each unpinned image must be locked, from its effective registry and repository: the lock is
     /// reused as long as the requirements match, so a registry override would otherwise be
     /// ignored.
     fn validate_lock(&self) -> Result<(), ValidationError> {
         let check = |addr: String, image: &super::ImageRef| {
             let locked = self.lock.as_ref().and_then(|lock| lock.images.get(&addr));
+            let lock = self.lock_file();
             let Some(locked) = locked else {
-                return UnlockedSnafu { addr }.fail();
+                return UnlockedSnafu { addr, lock }.fail();
             };
-            let registry = self.registry(&image.vendor).unwrap_or_default();
+            let (registry, repo) = self
+                .image_location(&image.vendor, &image.name)
+                .unwrap_or_default();
             ensure!(
-                in_registry(&locked.uri, registry, &image.name),
+                in_registry(&locked.uri, registry, repo),
                 LockedRegistrySnafu {
                     addr,
+                    lock,
                     uri: &locked.uri,
-                    vendor: &image.vendor,
                     registry,
+                    repo,
                 }
             );
             Ok(())
@@ -683,9 +688,30 @@ pub(crate) mod test {
         );
         let msg = err(&m);
         assert!(
-            msg.contains("now uses registry `example.com/mirror`; run `pint update`"),
+            msg.contains(
+                "now pulled from `example.com/mirror/bottlerocket-sdk`; run `pint update`"
+            ),
             "{msg}"
         );
+        // A per-image redirect moves the expected repository too.
+        m.overrides.vendor.clear();
+        m.overrides.image.insert(
+            "bottlerocket".into(),
+            BTreeMap::from([(
+                "bottlerocket-sdk".to_string(),
+                ImageOverride {
+                    registry: None,
+                    name: Some("sdk-mirror".into()),
+                },
+            )]),
+        );
+        let msg = err(&m);
+        assert!(
+            msg.contains("public.ecr.aws/bottlerocket/sdk-mirror`"),
+            "{msg}"
+        );
+        m.origin = Origin::Legacy { schema_version: 2 };
+        assert!(err(&m).starts_with("Twoliter.lock resolved"), "{}", err(&m));
         assert!(in_registry(
             "public.ecr.aws/bottlerocket/bottlerocket-sdk:v0.83.0",
             "https://public.ecr.aws/bottlerocket/",

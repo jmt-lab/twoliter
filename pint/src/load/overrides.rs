@@ -1,7 +1,7 @@
 //! `Twoliter.override.toml`, `--override <path>`, and `--vendor <name>=<registry>`.
 //!
 //! The sources are merged in that order, later ones winning: vendors per name, kit pins per
-//! `(vendor, name)`, and the SDK pin as a whole. `ProjectModel::validate` checks the result
+//! `(vendor, name)`, image redirects per `(vendor, image)`, and the SDK pin as a whole. `ProjectModel::validate` checks the result
 //! against the project, and lowering applies it.
 
 use crate::model::{Overrides, Vendor};
@@ -45,6 +45,9 @@ pub fn merge(base: &mut Overrides, other: Overrides) {
     }
     if other.sdk_override.is_some() {
         base.sdk_override = other.sdk_override;
+    }
+    for (vendor, images) in other.image {
+        base.image.entry(vendor).or_default().extend(images);
     }
 }
 
@@ -148,6 +151,26 @@ mod test {
         assert_eq!(base.kit_override.len(), 1);
         assert_eq!(base.kit_override[0].version.to_string(), "2.0.0");
         assert!(base.sdk_override.is_some());
+    }
+
+    #[test]
+    fn image_redirects_merge_per_image() {
+        let mut base = parse(
+            r#"
+            [image.bottlerocket.bottlerocket-sdk]
+            registry = "a"
+            [image.bottlerocket.core-kit]
+            name = "core-kit-mirror"
+            "#,
+        );
+        merge(
+            &mut base,
+            parse("[image.bottlerocket.bottlerocket-sdk]\nregistry = \"b\"\n"),
+        );
+        let images = &base.image["bottlerocket"];
+        assert_eq!(images["bottlerocket-sdk"].registry.as_deref(), Some("b"));
+        assert_eq!(images["core-kit"].name.as_deref(), Some("core-kit-mirror"));
+        assert!(toml::from_str::<Overrides>("[image.v.i]\nbogus = 1\n").is_err());
     }
 
     #[test]

@@ -2,9 +2,10 @@
 
 use super::{Args, EdoSnafu, variables};
 use crate::error::{LowerSnafu, ValidationSnafu};
+use crate::load::legacy::lock::TwoliterLockStore;
 use crate::load::load;
 use crate::load::v3::EDO_LOCK;
-use crate::model::{ProjectModel, ValidateOptions};
+use crate::model::{Origin, ProjectModel, ValidateOptions};
 use edo::context::{
     Addr, Context, Element, EventLog, FileLockStore, LockMode, LockStore, LogVerbosity, Project,
     ProjectOptions, Schema,
@@ -113,9 +114,22 @@ pub(super) async fn create_context(
 
     let mut project = Project::new(&model.root);
     project.schema_mut().merge(&schema);
-    // `Update` resolves afresh and only stores on success, so a failed update leaves the
-    // existing lock untouched.
-    let store: Arc<dyn LockStore> = Arc::new(FileLockStore::new(model.path(EDO_LOCK)));
+    let (mode, store): (LockMode, Arc<dyn LockStore>) = match model.origin {
+        // `Update` resolves afresh and only stores on success, so a failed update leaves the
+        // existing lock untouched.
+        Origin::V3 => (mode, Arc::new(FileLockStore::new(model.path(EDO_LOCK)))),
+        // edo never resolves a legacy project: `pint update` writes Twoliter.lock instead.
+        Origin::Legacy { .. } => {
+            let digest = project
+                .requirements_digest()
+                .map_err(Box::new)
+                .context(EdoSnafu)?;
+            (
+                LockMode::Frozen,
+                Arc::new(TwoliterLockStore::new(&model, digest)),
+            )
+        }
+    };
     project
         .build_with(
             &ctx,
@@ -135,28 +149,10 @@ mod test {
     use super::*;
     use clap::Parser;
 
-    fn copy_dir(from: &Path, to: &Path) {
-        std::fs::create_dir_all(to).unwrap();
-        for entry in std::fs::read_dir(from).unwrap() {
-            let entry = entry.unwrap();
-            let target = to.join(entry.file_name());
-            if entry.file_type().unwrap().is_dir() {
-                copy_dir(&entry.path(), &target);
-            } else {
-                std::fs::copy(entry.path(), target).unwrap();
-            }
-        }
-    }
-
     /// `Update` stores only after resolving, so an unreachable registry leaves the lock alone.
     #[tokio::test]
     async fn failed_update_keeps_the_lock() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("project");
-        copy_dir(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/projects/v3-local-kit"),
-            &root,
-        );
+        let (dir, root) = crate::test_util::project_copy("v3-local-kit");
         let lock = root.join(EDO_LOCK);
         let sentinel = r#"{"digest":"sentinel","refs":{}}"#;
         std::fs::write(&lock, sentinel).unwrap();
@@ -180,5 +176,65 @@ mod test {
             .expect("update against an unreachable registry succeeded");
         assert!(err.to_string().contains("oci registry"), "{err}");
         assert_eq!(std::fs::read_to_string(&lock).unwrap(), sentinel);
+    }
+}
+
+#[cfg(test)]
+mod legacy_test {
+    use super::*;
+    use clap::Parser;
+
+    fn args(root: &Path, storage: &Path) -> Args {
+        Args::try_parse_from([
+            "pint".as_ref(),
+            "--project".as_ref(),
+            root.as_os_str(),
+            "--storage".as_ref(),
+            storage.as_os_str(),
+            "--event-log".as_ref(),
+            "none".as_ref(),
+            "update".as_ref(),
+        ] as [&std::ffi::OsStr; 8])
+        .unwrap()
+    }
+
+    /// A legacy project reuses its translated Twoliter.lock without resolving or storing.
+    #[tokio::test]
+    async fn legacy_context_reuses_twoliter_lock() {
+        let (dir, root) = crate::test_util::project_copy("local-kit");
+        let lock = std::fs::read(root.join(crate::load::v3::TWOLITER_LOCK)).unwrap();
+        let ctx = create_context(
+            &args(&root, &dir.path().join("storage")),
+            "<test>",
+            Vec::new(),
+            LockMode::Locked,
+        )
+        .await
+        .unwrap();
+        let resolved = ctx.resolved_lock().unwrap();
+        let sdk = &resolved.content()[&Addr::parse("//bottlerocket-sdk").unwrap()];
+        assert_eq!(sdk.kind, "twoliter-image");
+        assert!(!root.join(EDO_LOCK).exists());
+        assert_eq!(
+            std::fs::read(root.join(crate::load::v3::TWOLITER_LOCK)).unwrap(),
+            lock
+        );
+    }
+
+    #[tokio::test]
+    async fn legacy_context_without_lock_asks_for_pint_update() {
+        let (dir, root) = crate::test_util::project_copy("project1");
+        let err = create_context(
+            &args(&root, &dir.path().join("storage")),
+            "<test>",
+            Vec::new(),
+            LockMode::Locked,
+        )
+        .await
+        .err()
+        .expect("an unlocked legacy project has no context");
+        let msg = err.to_string();
+        assert!(msg.contains("Twoliter.lock"), "{msg}");
+        assert!(msg.contains("pint update"), "{msg}");
     }
 }

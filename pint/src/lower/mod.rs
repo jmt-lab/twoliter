@@ -303,14 +303,11 @@ fn lowering_pins(model: &ProjectModel, schema: &mut Schema) -> Result<()> {
     for (at, kind, pin) in pins {
         let at_addr = addr(&at)?;
         schema.remove_require(&at_addr);
-        let registry = model.registry(&pin.vendor).unwrap_or_default();
+        let (registry, repo) = model
+            .image_location(&pin.vendor, &pin.name)
+            .unwrap_or_default();
         let element = if let Some(digest) = &pin.digest {
-            let uri = format!(
-                "{}/{}:v{}",
-                registry.trim_end_matches('/'),
-                pin.name,
-                pin.version
-            );
+            let uri = format!("{}/{repo}:v{}", registry.trim_end_matches('/'), pin.version);
             let reference = digest.strip_prefix("sha256:").unwrap_or(digest);
             Element::builder()
                 .addr(at_addr.clone())
@@ -400,25 +397,75 @@ impl Lowering<'_> {
                 )?,
             );
         }
+        let sdk_vendor = self.image_vendor(&model.sdk, true, &pins)?;
         self.requires.insert(
             addr(&sdk_addr(model))?,
             Requirement {
                 kind: "image".to_string(),
                 at: model.sdk.version.clone(),
-                vendor: Some(format!("//vendor/{}-sdk", model.sdk.vendor)),
+                vendor: Some(sdk_vendor),
             },
         );
         for kit in &model.external_kits {
+            let vendor = self.image_vendor(kit, false, &pins)?;
             self.requires.insert(
                 addr(&kit_addr(&kit.vendor, &kit.name))?,
                 Requirement {
                     kind: "kit-image".to_string(),
                     at: kit.version.clone(),
-                    vendor: Some(format!("//vendor/{}", kit.vendor)),
+                    vendor: Some(vendor),
                 },
             );
         }
         Ok(())
+    }
+
+    /// The vendor that resolves `image`: its vendor's, or, for an image with a per-image
+    /// redirect, a vendor of its own at `//vendor/<vendor>[-sdk]/<image>` that reads the
+    /// redirected registry and repository.
+    fn image_vendor(
+        &mut self,
+        image: &crate::model::ImageRef,
+        sdk: bool,
+        pins: &BTreeMap<&str, String>,
+    ) -> Result<String> {
+        let suffix = if sdk { "-sdk" } else { "" };
+        let shared = format!("//vendor/{}{suffix}", image.vendor);
+        if self
+            .model
+            .overrides
+            .image(&image.vendor, &image.name)
+            .is_none()
+        {
+            return Ok(shared);
+        }
+        let (registry, repo) = self
+            .model
+            .image_location(&image.vendor, &image.name)
+            .unwrap_or_default();
+        let at = format!("{shared}/{}", image.name);
+        let repos = json!({ image.name.clone(): repo });
+        let (kind, mut cfg) = match (sdk, repo == image.name) {
+            (true, true) => ("image", BTreeMap::new()),
+            (true, false) => (
+                "image-alias",
+                BTreeMap::from([("repos".to_string(), repos)]),
+            ),
+            (false, _) => (
+                "kit-image",
+                BTreeMap::from([
+                    ("name".to_string(), json!(image.vendor)),
+                    ("repos".to_string(), repos),
+                ]),
+            ),
+        };
+        cfg.insert("uri".to_string(), json!(registry));
+        if !sdk && !pins.is_empty() {
+            cfg.insert("pinned".to_string(), json!(pins));
+        }
+        self.vendors
+            .insert(addr(&at)?, element(&at, kind, None, None, cfg)?);
+        Ok(at)
     }
 
     fn environments(&mut self) -> Result<()> {

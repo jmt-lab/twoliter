@@ -1,0 +1,16 @@
+schema-version = 2
+project-vendor = "Bottlerocket"
+
+[sdk]
+name = "bottlerocket-sdk"
+version = "0.66.0"
+vendor = "bottlerocket"
+source = "public.ecr.aws/bottlerocket/bottlerocket-sdk:v0.66.0"
+digest = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+
+[[kit]]
+name = "core-kit"
+version = "1.0.0"
+vendor = "custom-vendor"
+source = "definitely-wont-resolve/core-kit:v1.0.0"
+digest = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="

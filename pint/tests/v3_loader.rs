@@ -2,36 +2,15 @@
 //!
 //! Golden files live in `tests/golden/`; regenerate them with `PINT_BLESS=1 cargo test -p pint`.
 
+mod common;
+
+use common::{golden, normalized};
 use pint::load::{LoadOptions, load};
 use pint::model::ValidateOptions;
 use std::path::{Path, PathBuf};
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/projects/v3-local-kit")
-}
-
-/// Pretty JSON with the fixture's absolute root replaced by `$ROOT`.
-fn normalized(value: &impl serde::Serialize, root: &Path) -> String {
-    let json = serde_json::to_string_pretty(value).unwrap() + "\n";
-    json.replace(&root.display().to_string(), "$ROOT")
-}
-
-fn golden(name: &str, actual: &str) {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/golden")
-        .join(name);
-    if std::env::var_os("PINT_BLESS").is_some() {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, actual).unwrap();
-        return;
-    }
-    let expected = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("{}: {e}; run with PINT_BLESS=1", path.display()));
-    assert!(
-        expected == actual,
-        "{} differs from the loaded project; run with PINT_BLESS=1 to update\n{actual}",
-        path.display()
-    );
 }
 
 #[test]
@@ -120,14 +99,41 @@ name = "pkg"
 version = "0.1.0"
 "#;
 
+/// Mixed mode: a directory described only by Cargo metadata loads through the legacy loader.
 #[test]
-fn cargo_metadata_alone_is_not_supported_yet() {
-    let dir = project(&[("packages/pkg/Cargo.toml", LEGACY_CARGO)]);
-    let msg = load_err(&dir);
+fn cargo_metadata_alone_loads_through_the_legacy_loader() {
+    let dir = project(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nresolver = \"2\"\nmembers = [\"packages/pkg\"]\n",
+        ),
+        (
+            "packages/pkg/Cargo.toml",
+            &format!("{LEGACY_CARGO}\n[lib]\npath = \"lib.rs\"\n"),
+        ),
+        ("packages/pkg/lib.rs", ""),
+        ("packages/pkg/pkg.spec", "Name: pkg\n"),
+        (
+            "packages/other/package.toml",
+            "[package]\ndepends = [\"pkg\"]\n",
+        ),
+    ]);
+    let project = load(dir.path(), &LoadOptions::default()).unwrap();
+    let names: Vec<&String> = project.model.packages.keys().collect();
+    assert_eq!(names, ["other", "pkg"]);
+    let pkg = &project.model.packages["pkg"];
+    assert_eq!(pkg.dir, Path::new("packages/pkg"));
     assert!(
-        msg.contains("legacy metadata in a v3 project lands in phase 2"),
-        "{msg}"
+        pkg.inputs
+            .files
+            .contains(&PathBuf::from("packages/pkg/Cargo.toml"))
     );
+    project
+        .model
+        .validate(ValidateOptions {
+            require_lock: false,
+        })
+        .unwrap();
 }
 
 #[test]

@@ -1,8 +1,9 @@
 //! Loading a project from disk into a [`ProjectModel`] (docs/pint/07).
 //!
-//! The `schema-version` of `Twoliter.toml` selects the loader. Only schema-version 3 is
-//! supported so far; legacy projects arrive in phase 2.
+//! The `schema-version` of `Twoliter.toml` selects the loader: schema-version 1 and 2 projects
+//! load through [`legacy`] (docs/pint/06), schema-version 3 through [`v3`].
 
+pub mod legacy;
 pub mod overrides;
 pub mod v3;
 
@@ -55,13 +56,6 @@ pub enum Error {
     VersionNotInteger { path: PathBuf, value: String },
 
     #[snafu(display(
-        "{}: schema-version {version} is a legacy project; legacy projects are supported from \
-         phase 2",
-        path.display()
-    ))]
-    LegacyVersion { path: PathBuf, version: i64 },
-
-    #[snafu(display(
         "{}: unsupported schema-version {version}; supported versions are 1, 2 (legacy), and 3",
         path.display()
     ))]
@@ -69,6 +63,12 @@ pub enum Error {
 
     #[snafu(transparent)]
     V3 { source: v3::Error },
+
+    #[snafu(transparent)]
+    Legacy {
+        #[snafu(source(from(legacy::Error, Box::new)))]
+        source: Box<legacy::Error>,
+    },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -154,11 +154,7 @@ pub fn load(root: &Path, options: &LoadOptions) -> Result<Project> {
     let root = std::path::absolute(root).context(RootSnafu { root })?;
     match probe(&root)? {
         SchemaVersion::V3 => Ok(v3::load(&root, options)?),
-        SchemaVersion::Legacy(version) => LegacyVersionSnafu {
-            path: root.join(TWOLITER_TOML),
-            version: i64::from(version),
-        }
-        .fail(),
+        SchemaVersion::Legacy(_) => Ok(legacy::load(&root, options)?),
     }
 }
 
@@ -185,20 +181,6 @@ mod test {
         let dir = project("schema-version = \"3\"\n");
         let msg = probe(dir.path()).unwrap_err().to_string();
         assert!(msg.contains("schema-version must be an integer"), "{msg}");
-    }
-
-    #[test]
-    fn legacy_versions_wait_for_phase_2() {
-        for v in [1, 2] {
-            let dir = project(&format!("schema-version = {v}\n"));
-            let msg = load(dir.path(), &LoadOptions::default())
-                .unwrap_err()
-                .to_string();
-            assert!(
-                msg.contains("legacy projects are supported from phase 2"),
-                "{msg}"
-            );
-        }
     }
 
     #[test]

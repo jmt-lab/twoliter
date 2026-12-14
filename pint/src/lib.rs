@@ -13,6 +13,8 @@ pub mod load;
 pub mod lower;
 pub mod model;
 pub mod source;
+#[cfg(test)]
+pub(crate) mod test_util;
 pub mod tools;
 pub mod transform;
 
@@ -76,6 +78,22 @@ pub fn register(ctx: &Context) {
         }),
     );
     registry.register_source(
+        "twoliter-image",
+        Arc::new(async |element, ctx| {
+            Ok(Source::new(
+                source::TwoliterImageSource::new(&element, &ctx).await?,
+            ))
+        }),
+    );
+    registry.register_vendor(
+        "image-alias",
+        Arc::new(async |element, ctx| {
+            Ok(Vendor::new(
+                source::ImageAliasVendor::new(&element, &ctx).await?,
+            ))
+        }),
+    );
+    registry.register_source(
         "lookaside",
         Arc::new(async |element, ctx| {
             Ok(Source::new(
@@ -90,6 +108,7 @@ include!(concat!(env!("OUT_DIR"), "/tools_fingerprint.rs"));
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::test_util::copy_dir;
     use std::path::{Path, PathBuf};
 
     fn workspace() -> PathBuf {
@@ -113,21 +132,6 @@ mod test {
         )
         .unwrap()
         .digest
-    }
-
-    fn copy_dir(from: &Path, to: &Path) {
-        std::fs::create_dir_all(to).unwrap();
-        for entry in std::fs::read_dir(from).unwrap() {
-            let entry = entry.unwrap();
-            let dest = to.join(entry.file_name());
-            if entry.file_type().unwrap().is_dir() {
-                if entry.file_name() != "target" {
-                    copy_dir(&entry.path(), &dest);
-                }
-            } else if entry.file_type().unwrap().is_file() {
-                std::fs::copy(entry.path(), dest).unwrap();
-            }
-        }
     }
 
     #[test]

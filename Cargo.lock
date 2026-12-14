@@ -4550,6 +4550,7 @@ checksum = "13bee6c73da26345c729282832b60b0363cf3dd9f4bfd81d8551b7a1c889a113"
 name = "pint"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "async-trait",
  "base64 0.22.1",
  "bottlerocket-variant",
@@ -4560,6 +4561,7 @@ dependencies = [
  "edo-core",
  "eif-builder",
  "futures",
+ "guppy",
  "hex",
  "object 0.39.1",
  "ocilot",
@@ -4574,6 +4576,7 @@ dependencies = [
  "tokio",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
+ "twoliter-project",
  "ukisys",
  "url",
 ]

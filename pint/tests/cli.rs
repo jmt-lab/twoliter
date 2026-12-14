@@ -74,11 +74,9 @@ fn version_error(version: &str) -> String {
 fn schema_version_errors() {
     let msg = version_error("\"3\"");
     assert!(msg.contains("schema-version must be an integer"), "{msg}");
+    // Legacy projects load through twoliter's own parser.
     let msg = version_error("2");
-    assert!(
-        msg.contains("legacy projects are supported from phase 2"),
-        "{msg}"
-    );
+    assert!(msg.contains("missing field `release-version`"), "{msg}");
 }
 
 #[test]

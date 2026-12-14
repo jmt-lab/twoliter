@@ -1,0 +1,10 @@
+schema-version = 2
+kit = []
+project-vendor = "Bottlerocket"
+
+[sdk]
+name = "bottlerocket-sdk"
+version = "0.66.0"
+vendor = "bottlerocket"
+source = "this-definitely-wont-resolve/bottlerocket/bottlerocket-sdk:v0.66.0"
+digest = "0LNg8ap1LAvV4sVA7/cpCCbLnR3HI5IbZHFr6ugJrC0="

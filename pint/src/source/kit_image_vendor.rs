@@ -66,12 +66,17 @@ struct KitImageVendorOptions {
     /// so they are left out of kit dependencies.
     #[serde(default)]
     pinned: HashMap<String, Version>,
+    /// Repositories by kit name, for kits a per-image override redirects. Other kits are read
+    /// from the repository of their name.
+    #[serde(default)]
+    repos: HashMap<String, String>,
 }
 
 /// A vendor that serves Bottlerocket kits from an OCI registry.
 pub struct KitImageVendor {
     registry: Registry,
     pinned: HashMap<String, Version>,
+    repos: HashMap<String, String>,
 }
 
 // `Registry` from `ocilot` is `!Send`/`!Sync` conservatively but its
@@ -92,6 +97,7 @@ impl FromElement for KitImageVendor {
                 .await
                 .context(error::OciSnafu)?,
             pinned: options.pinned,
+            repos: options.repos,
         })
     }
 }
@@ -102,7 +108,7 @@ impl VendorImpl for KitImageVendor {
         // 1. Enumerate all semver-shaped tags in the repo, tolerating an
         //    optional `v` prefix (Bottlerocket kits are published as
         //    `vX.Y.Z`, but semver-parseable bare tags are accepted too).
-        let repo = Repository::new(&self.registry, name);
+        let repo = Repository::new(&self.registry, self.repo(name));
         let mut candidates: HashSet<Version> = HashSet::new();
         for tag in repo.tags().await.context(error::OciSnafu)? {
             let stag = tag.strip_prefix('v').unwrap_or(tag.as_str());
@@ -238,6 +244,11 @@ impl VendorImpl for KitImageVendor {
 }
 
 impl KitImageVendor {
+    /// The repository kit `name` is read from.
+    fn repo<'a>(&'a self, name: &'a str) -> &'a str {
+        self.repos.get(name).map(String::as_str).unwrap_or(name)
+    }
+
     /// Report whether `<name>@<version>` looks like a Bottlerocket kit
     /// image by probing for the [`KIT_METADATA_LABEL`] label on its
     /// platform-selected image config.
@@ -283,7 +294,7 @@ impl KitImageVendor {
         for tag in [version.to_string(), format!("v{version}")] {
             let uri = Uri::builder()
                 .registry(self.registry.clone())
-                .repository(name)
+                .repository(self.repo(name))
                 .reference(Reference::Tag(tag))
                 .build();
             match retry_transient(|| Index::fetch(&uri)).await {

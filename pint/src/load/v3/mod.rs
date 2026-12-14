@@ -6,6 +6,8 @@
 
 mod files;
 
+use super::legacy::cargo::{self, Item, Workspace};
+use super::legacy::{Error as LegacyError, Items, subdirs};
 use super::{LoadOptions, Project, overrides};
 use crate::model::{
     InputSet, Kit, Lock, LockedImage, Origin, Package, ProjectModel, StorageConfig, Variant,
@@ -47,26 +49,11 @@ pub enum Error {
     },
 
     #[snafu(display(
-        "{} has legacy `[package.metadata.build-*]` metadata and no {expected}; legacy metadata \
-         in a v3 project lands in phase 2",
-        path.display()
-    ))]
-    LegacyMetadata { path: PathBuf, expected: String },
-
-    #[snafu(display(
         "{} has `[package.metadata.build-*]` metadata, but {expected} next to it already \
          describes this directory; remove the Cargo metadata",
         path.display()
     ))]
     MixedMetadata { path: PathBuf, expected: String },
-
-    #[snafu(display("{} and {} both declare {what} `{name}`", first.display(), second.display()))]
-    Duplicate {
-        what: String,
-        name: String,
-        first: PathBuf,
-        second: PathBuf,
-    },
 
     #[snafu(display("failed to compute the inputs of package `{package}`: {source}"))]
     Inputs {
@@ -82,6 +69,12 @@ pub enum Error {
 
     #[snafu(transparent)]
     Overrides { source: overrides::Error },
+
+    #[snafu(transparent)]
+    Legacy {
+        #[snafu(source(from(LegacyError, Box::new)))]
+        source: Box<LegacyError>,
+    },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -91,55 +84,32 @@ fn read_toml<T: DeserializeOwned>(path: &Path) -> Result<T> {
     toml::from_str(&body).context(ParseSnafu { path })
 }
 
-/// Whether the `Cargo.toml` in `dir` carries `[package.metadata.build-*]` tables.
-fn has_build_metadata(dir: &Path) -> Result<bool> {
-    let path = dir.join("Cargo.toml");
-    if !path.is_file() {
-        return Ok(false);
-    }
-    let table: toml::Table = read_toml(&path)?;
-    Ok(table
-        .get("package")
-        .and_then(|p| p.get("metadata"))
-        .and_then(|m| m.as_table())
-        .is_some_and(|m| m.keys().any(|k| k.starts_with("build-"))))
-}
-
-/// The item directories under `dir`, sorted, with the item file each must contain. Applies the
-/// mixed-mode rules: the pint file is authoritative, a `Cargo.toml` without build metadata may
-/// sit next to it, and Cargo metadata alone is not supported yet.
-fn item_dirs(dir: &Path, file: &str) -> Result<Vec<PathBuf>> {
-    if !dir.is_dir() {
-        return Ok(Vec::new());
-    }
-    let mut dirs = Vec::new();
-    for entry in std::fs::read_dir(dir).context(ReadSnafu { path: dir })? {
-        let path = entry.context(ReadSnafu { path: dir })?.path();
-        if !path.is_dir() {
-            continue;
-        }
+/// The item directories under `dir`, sorted: those with the pint item file `file`, and those
+/// described by `[package.metadata.build-*]` in their `Cargo.toml` instead (mixed mode,
+/// docs/pint/07). The pint file is authoritative; a `Cargo.toml` without build metadata may sit
+/// next to it, but one with build metadata may not.
+fn item_dirs(dir: &Path, file: &str) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    let mut pint = Vec::new();
+    let mut legacy = Vec::new();
+    for path in subdirs(dir).context(ReadSnafu { path: dir })? {
         let has_file = path.join(file).is_file();
-        let legacy = has_build_metadata(&path)?;
+        let has_metadata = cargo::build_type(&path)
+            .map_err(LegacyError::from)?
+            .is_some();
         ensure!(
-            !(has_file && legacy),
+            !(has_file && has_metadata),
             MixedMetadataSnafu {
-                path: path.join("Cargo.toml"),
-                expected: file,
-            }
-        );
-        ensure!(
-            !legacy,
-            LegacyMetadataSnafu {
-                path: path.join("Cargo.toml"),
+                path: path.join(cargo::CARGO_TOML),
                 expected: file,
             }
         );
         if has_file {
-            dirs.push(path);
+            pint.push(path);
+        } else if has_metadata {
+            legacy.push(path);
         }
     }
-    dirs.sort();
-    Ok(dirs)
+    Ok((pint, legacy))
 }
 
 fn dir_name(dir: &Path) -> String {
@@ -167,24 +137,18 @@ pub fn load(root: &Path, options: &LoadOptions) -> Result<Project> {
     let mut overlay = Schema::default();
     merge_edo_toml(root, None, &mut overlay)?;
 
-    let mut packages: BTreeMap<String, (PathBuf, Package)> = BTreeMap::new();
-    for dir in item_dirs(&root.join(&layout.packages), PACKAGE_TOML)? {
+    let mut workspace = Workspace::new(root, &layout.sources);
+    let mut items = Items::default();
+    let (dirs, cargo_dirs) = item_dirs(&root.join(&layout.packages), PACKAGE_TOML)?;
+    for dir in dirs {
         let pkg = load_package(root, &layout.sources, &dir)?;
-        if let Some((first, _)) = packages.get(&pkg.name) {
-            return DuplicateSnafu {
-                what: "package",
-                name: &pkg.name,
-                first: first.clone(),
-                second: dir,
-            }
-            .fail();
-        }
         merge_edo_toml(&dir, Some("//packages"), &mut overlay)?;
-        packages.insert(pkg.name.clone(), (dir, pkg));
+        items.insert(&dir, Item::Package(pkg))?;
     }
+    load_cargo_items(&mut workspace, &mut items, cargo_dirs, true)?;
 
-    let mut kits: BTreeMap<String, (PathBuf, Kit)> = BTreeMap::new();
-    for dir in item_dirs(&root.join(&layout.kits), KIT_TOML)? {
+    let (dirs, cargo_dirs) = item_dirs(&root.join(&layout.kits), KIT_TOML)?;
+    for dir in dirs {
         let toml: KitToml = read_toml(&dir.join(KIT_TOML))?;
         let kit = Kit {
             name: toml.kit.name.unwrap_or_else(|| dir_name(&dir)),
@@ -196,21 +160,13 @@ pub fn load(root: &Path, options: &LoadOptions) -> Result<Project> {
             packages: toml.kit.packages,
             kits: toml.kit.kits,
         };
-        if let Some((first, _)) = kits.get(&kit.name) {
-            return DuplicateSnafu {
-                what: "kit",
-                name: &kit.name,
-                first: first.clone(),
-                second: dir,
-            }
-            .fail();
-        }
         merge_edo_toml(&dir, Some(&format!("//kits/{}", kit.vendor)), &mut overlay)?;
-        kits.insert(kit.name.clone(), (dir, kit));
+        items.insert(&dir, Item::Kit(kit))?;
     }
+    load_cargo_items(&mut workspace, &mut items, cargo_dirs, false)?;
 
-    let mut variants = BTreeMap::new();
-    for dir in item_dirs(&root.join(&layout.variants), VARIANT_TOML)? {
+    let (dirs, cargo_dirs) = item_dirs(&root.join(&layout.variants), VARIANT_TOML)?;
+    for dir in dirs {
         let toml: VariantToml = read_toml(&dir.join(VARIANT_TOML))?;
         let variant = Variant {
             name: dir_name(&dir),
@@ -220,8 +176,9 @@ pub fn load(root: &Path, options: &LoadOptions) -> Result<Project> {
             kits: toml.variant.kits,
         };
         merge_edo_toml(&dir, Some("//variants"), &mut overlay)?;
-        variants.insert(variant.name.clone(), variant);
+        items.insert(&dir, Item::Variant(variant))?;
     }
+    load_cargo_items(&mut workspace, &mut items, cargo_dirs, false)?;
 
     let model = ProjectModel {
         root: root.to_path_buf(),
@@ -231,9 +188,17 @@ pub fn load(root: &Path, options: &LoadOptions) -> Result<Project> {
         sdk: twoliter.sdk,
         vendors: twoliter.vendor,
         external_kits: twoliter.kit,
-        packages: packages.into_iter().map(|(k, (_, v))| (k, v)).collect(),
-        kits: kits.into_iter().map(|(k, (_, v))| (k, v)).collect(),
-        variants,
+        packages: items
+            .packages
+            .into_iter()
+            .map(|(k, (_, v))| (k, v))
+            .collect(),
+        kits: items.kits.into_iter().map(|(k, (_, v))| (k, v)).collect(),
+        variants: items
+            .variants
+            .into_iter()
+            .map(|(k, (_, v))| (k, v))
+            .collect(),
         lock: read_lock(&root.join(EDO_LOCK))?,
         overrides: overrides::collect(root, &options.overrides, &options.vendors)?,
         storage: StorageConfig {
@@ -248,6 +213,24 @@ pub fn load(root: &Path, options: &LoadOptions) -> Result<Project> {
         overlay,
         warnings,
     })
+}
+
+/// Loads the Cargo-described items of a mixed-mode project through the legacy loader.
+fn load_cargo_items(
+    workspace: &mut Workspace,
+    items: &mut Items,
+    dirs: Vec<PathBuf>,
+    in_packages: bool,
+) -> Result<()> {
+    for dir in dirs {
+        let item = workspace
+            .item(&dir, in_packages)
+            .map_err(LegacyError::from)?;
+        if let Some(item) = item {
+            items.insert(&dir, item)?;
+        }
+    }
+    Ok(())
 }
 
 fn load_package(root: &Path, sources: &Path, dir: &Path) -> Result<Package> {
