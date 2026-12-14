@@ -2,7 +2,7 @@ use super::archive::OCIArchive;
 use super::views::{Architecture, ManifestListView};
 use crate::compatibility::SUPPORTED_KIT_METADATA_VERSION;
 use crate::fs::create_dir_all;
-use crate::resolver::canonical_manifest;
+use crate::resolver::{canonical_manifest, manifest_digest};
 use crate::{Image, ImageResolver, ProjectImage, ValidIdentifier, VendedArtifact};
 use anyhow::{bail, Context, Result};
 use base64::Engine;
@@ -10,7 +10,6 @@ use futures::{pin_mut, stream, StreamExt, TryStreamExt};
 use log::trace;
 use semver::Version;
 use serde::{Deserialize, Serialize};
-use sha2::Digest;
 use std::collections::HashMap;
 use std::fmt::{Debug, Display, Formatter};
 use std::path::Path;
@@ -217,9 +216,8 @@ impl DependencyResolver {
     async fn calculate_digest(&self, resolver: &dyn ImageResolver) -> Result<String> {
         let image_uri = self.image.project_image_uri();
         let image_uri_str = image_uri.to_string();
-        let manifest_bytes = canonical_manifest(resolver, image_uri_str.as_str()).await?;
-        let digest = sha2::Sha256::digest(manifest_bytes.as_slice());
-        let digest = base64::engine::general_purpose::STANDARD.encode(digest);
+        let manifest_bytes = resolver.get_manifest(image_uri_str.as_str()).await?;
+        let digest = manifest_digest(&manifest_bytes)?;
         debug!(
             "Calculated digest for locked image '{}': '{}'",
             image_uri, digest,

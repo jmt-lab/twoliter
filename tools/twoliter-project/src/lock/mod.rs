@@ -121,6 +121,55 @@ impl LockedSDK {
     }
 }
 
+/// A read-only view of a `Twoliter.lock`, for tools that consume the lock without resolving.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockFile {
+    pub sdk: LockedImageView,
+    /// Every locked kit, the transitive ones included.
+    pub kits: Vec<LockedImageView>,
+    pub project_vendor: String,
+}
+
+/// One locked image of a [`LockFile`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockedImageView {
+    pub name: String,
+    pub vendor: String,
+    pub version: Version,
+    /// The image URI at the vendor's original registry, with its `v<version>` tag. Overrides
+    /// change where the image is fetched from, but not this field.
+    pub source: String,
+    /// The [`manifest_digest`](crate::manifest_digest) of the image's manifest list.
+    pub digest: String,
+}
+
+impl From<&LockedImage> for LockedImageView {
+    fn from(image: &LockedImage) -> Self {
+        Self {
+            name: image.name.to_string(),
+            vendor: image.vendor.to_string(),
+            version: image.version.clone(),
+            source: image.source.clone(),
+            digest: image.digest.clone(),
+        }
+    }
+}
+
+impl LockFile {
+    /// Reads and validates the `Twoliter.lock` at `path`, as twoliter does before verifying it.
+    pub fn read(path: impl AsRef<std::path::Path>) -> Result<Self> {
+        let path = path.as_ref();
+        let lock_str = std::fs::read_to_string(path)
+            .with_context(|| format!("failed to read lockfile '{}'", path.display()))?;
+        let lock = Lock::parse(&lock_str)?;
+        Ok(Self {
+            sdk: (&lock.sdk).into(),
+            kits: lock.kit.iter().map(Into::into).collect(),
+            project_vendor: lock.project_vendor,
+        })
+    }
+}
+
 /// Represents the structure of a `Twoliter.lock` lock file.
 #[derive(Debug, Clone, Eq, Ord, PartialOrd, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "kebab-case")]
@@ -199,8 +248,12 @@ impl Lock {
         let lock_str = read_to_string(&lock_file_path)
             .await
             .context("failed to read lockfile")?;
-        let lock: Self =
-            toml::from_str(lock_str.as_str()).context("failed to deserialize lockfile")?;
+        Self::parse(&lock_str)
+    }
+
+    /// Deserializes a lockfile and checks that its versions match its sources.
+    fn parse(lock_str: &str) -> Result<Self> {
+        let lock: Self = toml::from_str(lock_str).context("failed to deserialize lockfile")?;
 
         lock.validate_version_source_consistency()
             .context("lockfile validation failed")?;
@@ -398,5 +451,116 @@ impl Lock {
             sdk,
             project_vendor: project.project_vendor.clone(),
         })
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::test_data::projects_dir;
+    use async_trait::async_trait;
+    use base64::Engine;
+    use std::path::Path;
+
+    const MANIFEST_LIST: &str = r#"{"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
+        "manifests": [{"digest": "sha256:aaaa", "size": 1, "platform": {"architecture": "amd64", "os": "linux"}}]}"#;
+
+    /// Serves one manifest list for every image, and kit metadata naming `sdk` for every config.
+    #[derive(Debug, Default)]
+    struct FakeResolver {
+        requested: std::sync::Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl ImageResolver for FakeResolver {
+        async fn get_manifest(&self, uri: &str) -> Result<Vec<u8>> {
+            self.requested.lock().unwrap().push(uri.to_string());
+            Ok(MANIFEST_LIST.as_bytes().to_vec())
+        }
+
+        async fn get_config_labels(&self, _uri: &str) -> Result<HashMap<String, String>> {
+            let metadata = serde_json::json!({
+                "name": "core-kit",
+                "version": "1.0.0",
+                "sdk": {"name": "bottlerocket-sdk", "version": "0.66.0", "vendor": "bottlerocket"},
+                "kit": [],
+            });
+            let encoded = base64::engine::general_purpose::STANDARD
+                .encode(serde_json::to_vec(&metadata).unwrap());
+            Ok(HashMap::from([(
+                image::supported_kit_metadata_label(),
+                encoded,
+            )]))
+        }
+
+        async fn pull_oci_image(&self, _path: &Path, _uri: &str) -> Result<()> {
+            unimplemented!()
+        }
+    }
+
+    fn copy_project(name: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for entry in std::fs::read_dir(projects_dir().join(name)).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_file() {
+                std::fs::copy(entry.path(), dir.path().join(entry.file_name())).unwrap();
+            }
+        }
+        dir
+    }
+
+    /// `create_lock` writes a lock that [`LockFile::read`] reads back: sources keep the original
+    /// registry, digests come from the overridden one.
+    #[tokio::test]
+    async fn lock_file_reads_created_lock() {
+        let dir = copy_project("external-kit");
+        std::fs::write(
+            dir.path().join("Twoliter.override"),
+            "[custom-vendor.core-kit]\nregistry = \"localhost:5000\"\nname = \"core-kit-mirror\"\n",
+        )
+        .unwrap();
+        let resolver = FakeResolver::default();
+        let project = Project::load(dir.path().join("Twoliter.toml"))
+            .await
+            .unwrap();
+        project.create_lock(&resolver).await.unwrap();
+
+        let lock = LockFile::read(dir.path().join(TWOLITER_LOCK)).unwrap();
+        let digest = crate::manifest_digest(MANIFEST_LIST.as_bytes()).unwrap();
+        assert_eq!(
+            lock.kits,
+            vec![LockedImageView {
+                name: "core-kit".into(),
+                vendor: "custom-vendor".into(),
+                version: Version::new(1, 0, 0),
+                source: "definitely-wont-resolve/core-kit:v1.0.0".into(),
+                digest: digest.clone(),
+            }]
+        );
+        assert_eq!(
+            lock.sdk.source,
+            "public.ecr.aws/bottlerocket/bottlerocket-sdk:v0.66.0"
+        );
+        assert_eq!(lock.sdk.digest, digest);
+        assert_eq!(lock.project_vendor, "Bottlerocket");
+        let requested = resolver.requested.lock().unwrap();
+        assert!(
+            requested.contains(&"localhost:5000/core-kit-mirror:v1.0.0".to_string()),
+            "{requested:?}"
+        );
+    }
+
+    #[test]
+    fn lock_file_rejects_mismatched_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(TWOLITER_LOCK);
+        std::fs::write(
+            &path,
+            "schema-version = 2\nproject-vendor = \"v\"\nkit = []\n\n[sdk]\nname = \"sdk\"\n\
+             version = \"1.0.0\"\nvendor = \"v\"\nsource = \"r/sdk:v2.0.0\"\ndigest = \"d\"\n",
+        )
+        .unwrap();
+        let err = format!("{:#}", LockFile::read(&path).unwrap_err());
+        assert!(err.contains("Version-source mismatch"), "{err}");
     }
 }

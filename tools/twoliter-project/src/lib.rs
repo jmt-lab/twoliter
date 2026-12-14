@@ -14,11 +14,14 @@ mod schema_version;
 #[cfg(test)]
 mod test_data;
 mod vendor;
+mod view;
 
 pub use self::resolver::ImageResolver;
 pub(crate) use self::vendor::ArtifactVendor;
-pub use lock::VerificationTagger;
+pub use lock::{LockFile, LockedImageView, VerificationTagger};
 use path_absolutize::Absolutize;
+pub use resolver::manifest_digest;
+pub use view::{ImageView, OverrideView, ProjectView};
 
 use self::lock::{Lock, LockedSDK, Override};
 use self::migrate::parser::UnvalidatedProject;
@@ -526,7 +529,7 @@ impl UnvalidatedProject {
             ))?
             .to_path_buf();
 
-        self.check_vendor_availability().await?;
+        self.check_vendor_availability()?;
         self.check_release_toml(&project_dir).await?;
         let overrides = self.check_and_load_overrides(&project_dir).await?;
 
@@ -557,15 +560,12 @@ impl UnvalidatedProject {
         let overrides_str = read_to_string(&overrides_file_path)
             .await
             .context("failed to read overrides file")?;
-        let overrides: BTreeMap<String, BTreeMap<String, Override>> =
-            toml::from_str(overrides_str.as_str())
-                .context("failed to deserialize overrides file")?;
-        Ok(overrides)
+        parse_overrides(&overrides_str)
     }
 
     /// Errors if the user has defined a sdk and/or kit dependency without specifying the associated
     /// vendor
-    async fn check_vendor_availability(&self) -> Result<()> {
+    fn check_vendor_availability(&self) -> Result<()> {
         let mut dependency_list = self.kit.clone().unwrap_or_default();
         if let Some(sdk) = self.sdk.as_ref() {
             dependency_list.push(sdk.clone());
@@ -593,15 +593,20 @@ impl UnvalidatedProject {
             trace!("This project does not have a Release.toml file (this is not a problem)");
             return Ok(());
         }
-        warn!(
-            "A Release.toml file was found. Release.toml is deprecated. Please remove it from \
-             your project."
-        );
         let content = fs::read_to_string(&path).await.context(format!(
             "Error while checking Release.toml file at '{}'",
             path.display()
         ))?;
-        let toml: Table = match toml::from_str(&content) {
+        self.check_release_toml_content(&content)
+    }
+
+    /// The checks of [`Self::check_release_toml`] on the content of an existing `Release.toml`.
+    fn check_release_toml_content(&self, content: &str) -> Result<()> {
+        warn!(
+            "A Release.toml file was found. Release.toml is deprecated. Please remove it from \
+             your project."
+        );
+        let toml: Table = match toml::from_str(content) {
             Ok(toml) => toml,
             Err(e) => {
                 warn!(
@@ -628,6 +633,10 @@ impl UnvalidatedProject {
         );
         Ok(())
     }
+}
+
+fn parse_overrides(content: &str) -> Result<BTreeMap<String, BTreeMap<String, Override>>> {
+    toml::from_str(content).context("failed to deserialize overrides file")
 }
 
 /// Marker trait that dictates what artifacts have been validated in the lock.
@@ -911,7 +920,7 @@ mod test {
                 vendor: ValidIdentifier("not-bottlerocket".into()),
             }]),
         };
-        assert!(project.check_vendor_availability().await.is_err());
+        assert!(project.check_vendor_availability().is_err());
     }
 
     #[tokio::test]

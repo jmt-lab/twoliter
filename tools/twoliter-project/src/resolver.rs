@@ -33,6 +33,16 @@ pub(crate) async fn canonical_manifest(resolver: &dyn ImageResolver, uri: &str) 
     canonicalize_json(&manifest_bytes)
 }
 
+/// The digest `Twoliter.lock` records for an image: the base64 of the SHA-256 of the canonical
+/// JSON form of its raw manifest (list).
+pub fn manifest_digest(raw_manifest: &[u8]) -> Result<String> {
+    use base64::Engine;
+    use sha2::Digest;
+    let canonical = canonicalize_json(raw_manifest)?;
+    let digest = sha2::Sha256::digest(canonical.as_slice());
+    Ok(base64::engine::general_purpose::STANDARD.encode(digest))
+}
+
 fn canonicalize_json(bytes: &[u8]) -> Result<Vec<u8>> {
     let manifest_object: serde_json::Value =
         serde_json::from_slice(bytes).context("Failed to deserialize image manifest")?;
@@ -57,6 +67,16 @@ mod test {
             canonicalize_json(raw).unwrap(),
             br#"{"a":{"c":"x","d":[1,2]},"b":1}"#
         );
+    }
+
+    #[test]
+    fn manifest_digest_ignores_formatting() {
+        let a = manifest_digest(br#"{"b": 1, "a": 2}"#).unwrap();
+        let b = manifest_digest(br#"{"a":2,"b":1}"#).unwrap();
+        assert_eq!(a, b);
+        // base64(sha256("{\"a\":2,\"b\":1}"))
+        assert_eq!(a.len(), 44);
+        assert!(manifest_digest(b"not json").is_err());
     }
 
     #[test]
