@@ -249,6 +249,28 @@ fn variant_transforms_cover_their_scripts() {
 }
 
 #[test]
+fn archive_transforms_cover_their_scripts() {
+    for cfg in configs("variant-migrations") {
+        let cfg = serde_json::from_value(cfg).unwrap();
+        check(
+            "variant-migrations",
+            &variant::migrations::vars(&cfg, ARCH, &build_id()),
+            &variant::migrations::steps(Path::new(HOME)),
+            variant::migrations::SCRIPTS,
+        );
+    }
+    for cfg in configs("variant-kmodkit") {
+        let cfg = serde_json::from_value(cfg).unwrap();
+        check(
+            "variant-kmodkit",
+            &variant::kmodkit::vars(&cfg, ARCH, &build_id()),
+            &variant::kmodkit::steps(Path::new(HOME)),
+            variant::kmodkit::SCRIPTS,
+        );
+    }
+}
+
+#[test]
 fn bundle_transform_covers_its_scripts() {
     for cfg in configs("bundle-modules") {
         let cfg: crate::lower::wire::BundleConfig = serde_json::from_value(cfg).unwrap();

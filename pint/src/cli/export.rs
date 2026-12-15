@@ -7,7 +7,10 @@
 
 use super::{BuildTarget, EdoSnafu, Error};
 use crate::load::legacy::makefile;
-use crate::lower::{kit_addr, kit_pin_element, package_addr, package_instance_addr, variant_addr};
+use crate::lower::{
+    kit_addr, kit_pin_element, package_addr, package_instance_addr, variant_addr,
+    variant_kmodkit_addr, variant_migrations_addr,
+};
 use crate::model::{KitName, PackageName, ProjectModel};
 use buildsys::manifest::SupportedArch;
 use edo::context::{Addr, Context};
@@ -366,8 +369,24 @@ async fn transform_id(ctx: &Context, at: &str) -> crate::Result<Id> {
         })?)
 }
 
+/// The id of the artifact of `at`, `what`, which must be in storage.
+async fn stored(ctx: &Context, at: &str, what: &str) -> crate::Result<Id> {
+    let id = transform_id(ctx, at).await?;
+    ctx.storage()
+        .safe_open(&id)
+        .await
+        .map_err(|e| Error::Export {
+            path: PathBuf::new(),
+            message: format!("{what} is not built ({e}); run `pint build` first"),
+        })?;
+    Ok(id)
+}
+
 /// Copies the artifacts of `target` from storage into `model`'s legacy layout. The build id
 /// comes from the context's arguments, as it did for the build.
+///
+/// Every artifact is resolved and found in storage before anything is cleared, so an export
+/// that cannot run leaves what an earlier one wrote.
 pub async fn export(
     ctx: &Context,
     model: &ProjectModel,
@@ -385,36 +404,69 @@ pub async fn export(
         path: PathBuf::new(),
         message: e.to_string(),
     })?;
+    let mut packages = Vec::new();
     for (name, at) in &package_addrs {
-        let id = transform_id(ctx, at).await?;
-        clear(&layout.package_dir(name)).await?;
-        // The artifact holds `<package>/*.rpm`.
-        unpack(ctx, &id, &format!("package `{name}`"), &layout.packages).await?;
+        let what = format!("package `{name}`");
+        packages.push((name, stored(ctx, at, &what).await?, what));
     }
+    let mut kits = Vec::new();
     for name in &exports.kits {
         let kit = &model.kits[name];
-        let id = transform_id(ctx, &kit_addr(&kit.vendor, &kit.name)).await?;
         let what = format!("kit `{name}`");
+        let id = stored(ctx, &kit_addr(&kit.vendor, &kit.name), &what).await?;
+        kits.push((kit, id, what));
+    }
+    let mut variant = None;
+    if let Some(name) = &exports.variant {
+        let what = format!("variant `{name}`");
+        let images = (stored(ctx, &variant_addr(name), &what).await?, what);
+        let mut archives = Vec::new();
+        for (at, what) in [
+            (
+                variant_migrations_addr(name),
+                format!("the migrations of variant `{name}`"),
+            ),
+            (
+                variant_kmodkit_addr(name),
+                format!("the kmod kit of variant `{name}`"),
+            ),
+        ] {
+            archives.push((stored(ctx, &at, &what).await?, what));
+        }
+        variant = Some((name, images, archives));
+    }
+
+    for (name, id, what) in &packages {
+        clear(&layout.package_dir(name)).await?;
+        // The artifact holds `<package>/*.rpm`.
+        unpack(ctx, id, what, &layout.packages).await?;
+    }
+    for (kit, id, what) in &kits {
         let dest = layout.kit_dir(&kit.name, &arch);
         clear(&dest).await?;
-        unpack(ctx, &id, &what, &dest).await?;
+        unpack(ctx, id, what, &dest).await?;
         export_kit_archive(
             ctx,
             model,
-            &id,
+            id,
             (target_arch, &arch),
             (&build_id, &timestamp),
-            &what,
+            what,
             &dest,
         )
         .await?;
     }
-    if let Some(name) = &exports.variant {
+    if let Some((name, (id, what), archives)) = &variant {
         let version_full = format!("{}-{build_id}", model.release_version);
-        let id = transform_id(ctx, &variant_addr(name)).await?;
         let dest = layout.variant_dir(&arch, name, &version_full);
         clear(&dest).await?;
-        unpack(ctx, &id, &format!("variant `{name}`"), &dest).await?;
+        // The images, then the migrations and kmod kit archives, which hold
+        // `<version-full>/...`: twoliter's `variant` stage merges all three.
+        unpack(ctx, id, what, &dest).await?;
+        let parent = dest.parent().unwrap_or(&dest).to_path_buf();
+        for (id, what) in archives {
+            unpack(ctx, id, what, &parent).await?;
+        }
         let latest = dest.with_file_name(LATEST);
         match tokio::fs::remove_file(&latest).await {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(&latest)(e).into()),
@@ -627,6 +679,57 @@ mod test {
             package_addrs(&m, &pkg).unwrap()["s"],
             "//packages/s".to_string()
         );
+    }
+
+    /// An export whose artifacts are not all built fails before it clears anything.
+    #[tokio::test]
+    async fn unbuilt_exports_keep_earlier_outputs() {
+        use clap::Parser;
+        let (dir, root) = crate::test_util::project_copy("local-kit");
+        let storage = dir.path().join("storage");
+        let args = super::super::Args::try_parse_from([
+            "pint".as_ref(),
+            "--project".as_ref(),
+            root.as_os_str(),
+            "--storage".as_ref(),
+            storage.as_os_str(),
+            "--event-log".as_ref(),
+            "none".as_ref(),
+            "update".as_ref(),
+        ] as [&std::ffi::OsStr; 8])
+        .unwrap();
+        let (ctx, model) = super::super::context::create_context(
+            &args,
+            "<test>",
+            Vec::new(),
+            edo::context::LockMode::Locked,
+        )
+        .await
+        .unwrap();
+        let arch = crate::transform::target_arch(ctx.args())
+            .unwrap()
+            .to_string();
+        let (build_id, _) = crate::transform::build_id(ctx.args());
+        let layout = LegacyLayout::new(&model.root);
+        let target = BuildTarget::Variant(super::super::Target {
+            name: "hello-ootb".into(),
+            args: Vec::new(),
+        });
+        let packages = package_addrs(&model, &exports(&model, &target)).unwrap();
+        let version_full = format!("{}-{build_id}", model.release_version);
+        let outputs = [
+            layout.variant_dir(&arch, "hello-ootb", &version_full),
+            layout.package_dir(packages.keys().next().unwrap()),
+        ];
+        for dir in &outputs {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("old"), "old").unwrap();
+        }
+        let err = export(&ctx, &model, &target).await.unwrap_err();
+        assert!(err.to_string().contains("run `pint build` first"), "{err}");
+        for dir in &outputs {
+            assert!(dir.join("old").exists(), "{} was cleared", dir.display());
+        }
     }
 
     #[test]

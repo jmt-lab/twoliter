@@ -209,6 +209,14 @@ pub fn variant_repo_addr(name: &str) -> String {
     format!("//variants/{name}/repo")
 }
 
+pub fn variant_migrations_addr(name: &str) -> String {
+    format!("//variants/{name}/migrations")
+}
+
+pub fn variant_kmodkit_addr(name: &str) -> String {
+    format!("//variants/{name}/kmodkit")
+}
+
 pub(crate) fn addr(s: &str) -> Result<Addr> {
     Addr::parse(s)
         .map_err(Box::new)
@@ -938,7 +946,14 @@ impl Lowering<'_> {
         } else {
             &self.sdk_isolated
         };
-        for (at, kind) in [(&repo_at, "variant-repo"), (&image_at, "variant-image")] {
+        let migrations_at = variant_migrations_addr(&variant.name);
+        let kmodkit_at = variant_kmodkit_addr(&variant.name);
+        for (at, kind) in [
+            (&repo_at, "variant-repo"),
+            (&image_at, "variant-image"),
+            (&migrations_at, "variant-migrations"),
+            (&kmodkit_at, "variant-kmodkit"),
+        ] {
             let mut cfg = config(at, &cfg)?;
             let mut env = &self.sdk_isolated;
             if kind == "variant-image" {
@@ -1071,8 +1086,12 @@ mod test {
                 "//packages/s@aws",
                 "//packages/s@metal",
                 "//variants/aws-dev",
+                "//variants/aws-dev/kmodkit",
+                "//variants/aws-dev/migrations",
                 "//variants/aws-dev/repo",
                 "//variants/metal-dev",
+                "//variants/metal-dev/kmodkit",
+                "//variants/metal-dev/migrations",
                 "//variants/metal-dev/repo",
             ]
         );

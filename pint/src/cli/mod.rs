@@ -232,25 +232,37 @@ where
 async fn run_command(args: &Args) -> crate::Result<()> {
     match &args.command {
         Command::Build(build) => {
-            let Some((addr, target)) = build_addr(args, &build.target)? else {
+            let Some((addrs, target)) = build_addr(args, &build.target)? else {
                 return Ok(());
             };
-            let (ctx, model) =
-                create_context(args, &addr, target.args.clone(), LockMode::Locked).await?;
-            ctx.run(&parse_addr(&addr)?)
-                .await
-                .map_err(Box::new)
-                .context(EdoSnafu)?;
+            let (ctx, model) = create_context(
+                args,
+                &addrs.join(" "),
+                target.args.clone(),
+                LockMode::Locked,
+            )
+            .await?;
+            for addr in &addrs {
+                ctx.run(&parse_addr(addr)?)
+                    .await
+                    .map_err(Box::new)
+                    .context(EdoSnafu)?;
+            }
             if build.legacy_layout {
                 export::export(&ctx, &model, &build.target).await?;
             }
         }
         Command::Export(e) => {
-            let Some((addr, target)) = build_addr(args, &e.target)? else {
+            let Some((addrs, target)) = build_addr(args, &e.target)? else {
                 return Ok(());
             };
-            let (ctx, model) =
-                create_context(args, &addr, target.args.clone(), LockMode::Locked).await?;
+            let (ctx, model) = create_context(
+                args,
+                &addrs.join(" "),
+                target.args.clone(),
+                LockMode::Locked,
+            )
+            .await?;
             export::export(&ctx, &model, &e.target).await?;
         }
         Command::Fetch(fetch) => {
@@ -372,12 +384,13 @@ fn parse_addr(addr: &str) -> crate::Result<edo::context::Addr> {
         .context(AddrSnafu { addr })?)
 }
 
-/// The address `pint build` builds, from the project model, or `None` for a variant that does
-/// not support the target arch, which buildsys skips too.
+/// The addresses `pint build` builds, in order, from the project model, or `None` for a variant
+/// that does not support the target arch, which buildsys skips too. A variant builds its images,
+/// migrations, and kmod kit, the outputs of twoliter's `variant` stage.
 fn build_addr<'a>(
     args: &Args,
     target: &'a BuildTarget,
-) -> crate::Result<Option<(String, &'a Target)>> {
+) -> crate::Result<Option<(Vec<String>, &'a Target)>> {
     let project = load(&args.root()?, &args.load_options())?;
     let model = &project.model;
     Ok(Some(match target {
@@ -386,14 +399,14 @@ fn build_addr<'a>(
                 what: "package",
                 name: &t.name,
             })?;
-            (crate::lower::package_addr(&t.name, None), t)
+            (vec![crate::lower::package_addr(&t.name, None)], t)
         }
         BuildTarget::Kit(t) => {
             let kit = model.kits.get(&t.name).context(UnknownSnafu {
                 what: "local kit",
                 name: &t.name,
             })?;
-            (crate::lower::kit_addr(&kit.vendor, &kit.name), t)
+            (vec![crate::lower::kit_addr(&kit.vendor, &kit.name)], t)
         }
         BuildTarget::Variant(t) => {
             let variant = model.variants.get(&t.name).context(UnknownSnafu {
@@ -421,7 +434,14 @@ fn build_addr<'a>(
                 );
                 return Ok(None);
             }
-            (crate::lower::variant_addr(&t.name), t)
+            (
+                vec![
+                    crate::lower::variant_addr(&t.name),
+                    crate::lower::variant_migrations_addr(&t.name),
+                    crate::lower::variant_kmodkit_addr(&t.name),
+                ],
+                t,
+            )
         }
     }))
 }

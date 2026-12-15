@@ -71,6 +71,22 @@ pub fn register(ctx: &Context) {
             ))
         }),
     );
+    registry.register_transform(
+        "variant-migrations",
+        Arc::new(async |element, ctx| {
+            Ok(Transform::new(
+                transform::variant::migrations::MigrationsTransform::new(&element, &ctx).await?,
+            ))
+        }),
+    );
+    registry.register_transform(
+        "variant-kmodkit",
+        Arc::new(async |element, ctx| {
+            Ok(Transform::new(
+                transform::variant::kmodkit::KmodkitTransform::new(&element, &ctx).await?,
+            ))
+        }),
+    );
     registry.register_source(
         "kit-image",
         Arc::new(async |element, ctx| {

@@ -1,12 +1,117 @@
-//! The variant transforms: `variant-repo` downloads the RPMs an image installs, and
-//! `variant-image` builds the images from them.
+//! The variant transforms: `variant-repo` downloads the RPMs an image installs,
+//! `variant-image` builds the images from them, `variant-migrations` and `variant-kmodkit`
+//! archive the migrations and the kmod kit.
 
 pub mod image;
+pub mod kmodkit;
+pub mod migrations;
 pub mod repo;
 
+use super::{
+    ScopedSource, addr, addrs, build_id, config, stage_external_kits, stage_id, target_arch,
+    transform_ids,
+};
 use crate::lower::wire::VariantConfig;
-use buildsys::manifest::{ImageFeature, ImageFormat, PartitionPlan, resolved_image_layout};
+use buildsys::manifest::{
+    ImageFeature, ImageFormat, PartitionPlan, SupportedArch, resolved_image_layout,
+};
+use edo::context::{Addr, Context, Element, Handle};
+use edo::environment::Environment;
+use edo::transform::TransformResult;
 use std::collections::BTreeMap;
+use std::path::Path;
+
+/// What the transforms that read a variant's built RPMs and kits share: `variant-migrations`
+/// and `variant-kmodkit`, which find their inputs in twoliter's `build/` tree.
+pub(crate) struct BuildTree {
+    pub addr: Addr,
+    pub environment: Addr,
+    pub cfg: VariantConfig,
+    pub arch: SupportedArch,
+    pub build_id: (String, String),
+    pub kits: Vec<ScopedSource>,
+    /// The resolved SDK, which the build runs in: only its id is used.
+    pub sdk: Vec<ScopedSource>,
+    pub packages: Vec<Addr>,
+    pub local_kits: Vec<Addr>,
+}
+
+impl BuildTree {
+    pub async fn new(element: &Element, ctx: &Context) -> super::Result<Self> {
+        let cfg: VariantConfig = config(element)?;
+        let arch = target_arch(ctx.args())?;
+        Ok(Self {
+            addr: element.addr.clone(),
+            environment: element
+                .environment
+                .clone()
+                .map_or_else(|| addr(crate::lower::SDK_ISOLATED), Ok)?,
+            arch,
+            build_id: build_id(ctx.args()),
+            kits: super::scope_sources(element, ctx, "kits", arch).await?,
+            sdk: super::scope_sources(element, ctx, "sdk", arch).await?,
+            packages: addrs(&cfg.packages)?,
+            local_kits: addrs(&cfg.local_kits)?,
+            cfg,
+        })
+    }
+
+    /// The external kits, then the SDK.
+    pub fn sources(&self) -> Vec<&ScopedSource> {
+        self.kits.iter().chain(&self.sdk).collect()
+    }
+
+    /// Stages the variant's packages at `build/rpms/<p>/` and, with `kits`, its local kits at
+    /// `build/kits/<k>/<arch>/` and the external kits at `build/external-kits/`.
+    pub async fn stage(&self, ctx: &Handle, env: &Environment, kits: bool) -> TransformResult<()> {
+        env.create_dir(Path::new("build/rpms")).await?;
+        for dep in transform_ids(ctx, &self.addr, &self.packages).await? {
+            stage_id(ctx, env, dep, Path::new("build/rpms")).await?;
+        }
+        if !kits {
+            return Ok(());
+        }
+        for (named, kit) in self
+            .cfg
+            .local_kits
+            .iter()
+            .zip(transform_ids(ctx, &self.addr, &self.local_kits).await?)
+        {
+            let dir = Path::new("build/kits")
+                .join(&named.name)
+                .join(self.arch.to_string());
+            stage_id(ctx, env, kit, &dir).await?;
+        }
+        stage_external_kits(
+            ctx,
+            env,
+            &self.kits,
+            &self.cfg.project,
+            None,
+            Path::new("build/external-kits"),
+            self.arch,
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+/// The env the archive scripts (`rpm2migrations`, `rpm2kmodkit`) read.
+pub(crate) fn archive_vars(
+    cfg: &VariantConfig,
+    arch: SupportedArch,
+    build_id: &(String, String),
+) -> BTreeMap<String, String> {
+    let mut vars = feature_vars(cfg);
+    vars.extend([
+        ("ARCH".to_string(), arch.to_string()),
+        ("VARIANT".into(), cfg.variant.name.clone()),
+        ("VERSION_ID".into(), cfg.project.release_version.clone()),
+        ("BUILD_ID".into(), build_id.0.clone()),
+        ("BUILD_ID_TIMESTAMP".into(), build_id.1.clone()),
+    ]);
+    vars
+}
 
 /// Every image feature as the env variable the scripts read: set (to `1`, or `yes` for
 /// `standalone-image`) when enabled, unset otherwise. Matches buildsys's build args.
