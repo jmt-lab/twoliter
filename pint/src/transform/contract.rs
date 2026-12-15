@@ -271,6 +271,20 @@ fn archive_transforms_cover_their_scripts() {
 }
 
 #[test]
+fn repack_transform_covers_its_scripts() {
+    for cfg in configs("variant-repack") {
+        let cfg = serde_json::from_value(cfg).unwrap();
+        check(
+            "variant-repack",
+            // `RepackVariantBuildArgs` are the image build's.
+            &variant::image::vars(&cfg, ARCH, &build_id(), Path::new(HOME)).unwrap(),
+            &variant::repack::steps(&cfg, &build_id(), Path::new(HOME)),
+            variant::repack::SCRIPTS,
+        );
+    }
+}
+
+#[test]
 fn bundle_transform_covers_its_scripts() {
     for cfg in configs("bundle-modules") {
         let cfg: crate::lower::wire::BundleConfig = serde_json::from_value(cfg).unwrap();

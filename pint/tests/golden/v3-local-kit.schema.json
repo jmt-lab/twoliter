@@ -863,6 +863,77 @@
         "name": "hello-ootb"
       }
     },
+    "//variants/hello-ootb/repack": {
+      "kind": "variant-repack",
+      "environment": "//sdk-open",
+      "source": {
+        "sdk": [
+          "//bottlerocket-sdk"
+        ]
+      },
+      "external-kits": [],
+      "installed": [
+        "pkg-e"
+      ],
+      "local-kits": [
+        {
+          "addr": "//kits/bottlerocket/core-kit",
+          "name": "core-kit"
+        },
+        {
+          "addr": "//kits/bottlerocket/extra-1-kit",
+          "name": "extra-1-kit"
+        },
+        {
+          "addr": "//kits/bottlerocket/extra-2-kit",
+          "name": "extra-2-kit"
+        },
+        {
+          "addr": "//kits/bottlerocket/extra-3-kit",
+          "name": "extra-3-kit"
+        }
+      ],
+      "packages": [],
+      "project": {
+        "project-vendor": "bottlerocket",
+        "release-version": "1.0.0",
+        "sdk": {
+          "name": "bottlerocket-sdk",
+          "vendor": "bottlerocket",
+          "version": "^0.66.0"
+        }
+      },
+      "project-root": "$ROOT",
+      "repo": "//variants/hello-ootb/repo",
+      "signing": {
+        "infra-config": "$ROOT/Infra.toml",
+        "sbkeys-dir": "$ROOT/sbkeys/local"
+      },
+      "variant": {
+        "dir": "variants/hello-ootb",
+        "kits": [
+          "extra-3-kit"
+        ],
+        "local-packages": [],
+        "manifest": {
+          "image-features": {
+            "grub-set-private-var": true,
+            "systemd-networkd": true,
+            "xfs-data-partition": true
+          },
+          "image-layout": {
+            "data-image-size-gib": 1,
+            "partition-plan": "split",
+            "publish-image-size-hint-gib": 22
+          },
+          "included-packages": [
+            "pkg-e"
+          ],
+          "kernel-parameters": []
+        },
+        "name": "hello-ootb"
+      }
+    },
     "//variants/hello-ootb/repo": {
       "kind": "variant-repo",
       "environment": "//sdk-isolated",

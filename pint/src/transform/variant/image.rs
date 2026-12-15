@@ -59,29 +59,18 @@ fn tools() -> Result<ToolsBinary> {
     Ok(ToolsBinary::resolve()?)
 }
 
-pub struct ImageTransform {
-    addr: Addr,
-    environment: Addr,
-    cfg: VariantConfig,
-    arch: SupportedArch,
-    build_id: (String, String),
-    kits: Vec<ScopedSource>,
-    sdk: Vec<ScopedSource>,
-    repo: Addr,
-    guests: Vec<Addr>,
+/// The project files and secrets an image build (`variant-image`, `variant-repack`) stages
+/// besides its inputs.
+pub(crate) struct ImageFiles {
     root_json: Option<Vec<u8>>,
     ovf_template: Option<Vec<u8>>,
     ca_bundle: Option<Vec<u8>>,
     signing: crate::secrets::SigningConfig,
+    secrets: crate::secrets::ImageSigning,
 }
 
-#[async_trait]
-impl FromElement for ImageTransform {
-    type Error = super::super::Error;
-
-    async fn new(element: &Element, ctx: &Context) -> Result<Self> {
-        let cfg: VariantConfig = config(element)?;
-        let arch = target_arch(ctx.args())?;
+impl ImageFiles {
+    pub fn load(element: &Element, ctx: &Context, cfg: &VariantConfig) -> Result<Self> {
         let read = |path: PathBuf| -> Result<Option<Vec<u8>>> {
             match std::fs::read(&path) {
                 Ok(bytes) => Ok(Some(bytes)),
@@ -106,6 +95,95 @@ impl FromElement for ImageTransform {
             None => None,
         };
         Ok(Self {
+            root_json: read(root.join(ROOT_JSON))?,
+            ovf_template: read(root.join(&cfg.variant.dir).join("template.ovf"))?,
+            ca_bundle,
+            signing: super::signing_config(element, &root, ctx.args())?,
+            secrets: super::image_signing(cfg),
+        })
+    }
+
+    /// The signing material, resolved when the image is built: edo creates every transform for
+    /// any command, and only an image build needs a complete profile.
+    pub fn secrets(&self) -> Result<crate::secrets::SecretSet> {
+        Ok(crate::secrets::image_secrets(&self.signing, self.secrets)?)
+    }
+
+    pub fn hash(&self, id: &mut UniqueId) -> Result<()> {
+        id.bytes("root-json", self.root_json.as_deref().unwrap_or_default())
+            .bytes(
+                "ovf-template",
+                self.ovf_template.as_deref().unwrap_or_default(),
+            )
+            .bytes("ca-bundle", self.ca_bundle.as_deref().unwrap_or_default())
+            .secrets(&self.secrets()?.identities());
+        Ok(())
+    }
+
+    /// The tools and the secrets.
+    pub fn attachments(&self) -> Result<Vec<Attachment>> {
+        let mut attachments = tools()?.attachments();
+        attachments.extend(self.secrets()?.attachments());
+        Ok(attachments)
+    }
+
+    /// Stages the scripts and tools into `bin/`, the OVF template, the CA bundle, the TUF root,
+    /// and the links to the secrets.
+    pub async fn stage(
+        &self,
+        log: &Log,
+        id: &Id,
+        env: &Environment,
+        from: &Addr,
+        scripts: &[Script],
+    ) -> TransformResult<()> {
+        let bin = Path::new(BIN);
+        stage_scripts(log, id, env, from, bin, scripts).await?;
+        tools()?
+            .stage(log, id, env, bin)
+            .await
+            .map_err(super::super::Error::from)?;
+        if let Some(ovf) = &self.ovf_template {
+            env.write_bytes(&bin.join("template.ovf"), ovf).await?;
+        }
+        if let Some(bundle) = &self.ca_bundle {
+            env.create_dir(Path::new("certs")).await?;
+            env.write_bytes(Path::new("certs/ca-bundle.crt"), bundle)
+                .await?;
+        }
+        // `imghelper` writes derived files next to the Secure Boot keys, and a zeroed shim
+        // certificate when Secure Boot is off, so `sbkeys/` is a directory of links.
+        env.create_dir(Path::new("sbkeys")).await?;
+        super::super::stage_secret_links(log, id, env, from, &self.secrets()?).await?;
+        env.create_dir(Path::new("roles")).await?;
+        let root_json = self.root_json.as_deref().unwrap_or(b"{}");
+        env.write_bytes(Path::new("roles/root.json"), root_json)
+            .await?;
+        Ok(())
+    }
+}
+
+pub struct ImageTransform {
+    addr: Addr,
+    environment: Addr,
+    cfg: VariantConfig,
+    arch: SupportedArch,
+    build_id: (String, String),
+    kits: Vec<ScopedSource>,
+    sdk: Vec<ScopedSource>,
+    repo: Addr,
+    guests: Vec<Addr>,
+    files: ImageFiles,
+}
+
+#[async_trait]
+impl FromElement for ImageTransform {
+    type Error = super::super::Error;
+
+    async fn new(element: &Element, ctx: &Context) -> Result<Self> {
+        let cfg: VariantConfig = config(element)?;
+        let arch = target_arch(ctx.args())?;
+        Ok(Self {
             addr: element.addr.clone(),
             environment: element
                 .environment
@@ -121,10 +199,7 @@ impl FromElement for ImageTransform {
                 .iter()
                 .map(|g| addr(&g.addr))
                 .collect::<Result<_>>()?,
-            root_json: read(root.join(ROOT_JSON))?,
-            ovf_template: read(root.join(&cfg.variant.dir).join("template.ovf"))?,
-            ca_bundle,
-            signing: super::signing_config(element, &root, ctx.args())?,
+            files: ImageFiles::load(element, ctx, &cfg)?,
             cfg,
         })
     }
@@ -133,15 +208,6 @@ impl FromElement for ImageTransform {
 impl ImageTransform {
     fn sources(&self) -> Vec<&ScopedSource> {
         self.kits.iter().chain(&self.sdk).collect()
-    }
-
-    /// The signing material, resolved when the image is built: edo creates every transform for
-    /// any command, and only an image build needs a complete profile.
-    fn secrets(&self) -> Result<crate::secrets::SecretSet> {
-        Ok(crate::secrets::image_secrets(
-            &self.signing,
-            super::image_signing(&self.cfg),
-        )?)
     }
 
     /// The repo, then the guests in `guest-images` order.
@@ -279,14 +345,8 @@ impl TransformImpl for ImageTransform {
             .bytes("setup", RPM_DBPATH)
             .tools()
             .bytes("build-id", &self.build_id.0)
-            .bytes("build-id-timestamp", &self.build_id.1)
-            .bytes("root-json", self.root_json.as_deref().unwrap_or_default())
-            .bytes(
-                "ovf-template",
-                self.ovf_template.as_deref().unwrap_or_default(),
-            )
-            .bytes("ca-bundle", self.ca_bundle.as_deref().unwrap_or_default())
-            .secrets(&self.secrets()?.identities());
+            .bytes("build-id-timestamp", &self.build_id.1);
+        self.files.hash(&mut id)?;
         for dep in transform_ids(ctx, &self.addr, &self.all_depends()).await? {
             id.id(&dep);
         }
@@ -302,9 +362,7 @@ impl TransformImpl for ImageTransform {
 
     /// The tools are resolved, and preflighted, only when the image is built.
     async fn attachments(&self, _ctx: &Handle) -> TransformResult<Vec<Attachment>> {
-        let mut attachments = tools()?.attachments();
-        attachments.extend(self.secrets()?.attachments());
-        Ok(attachments)
+        Ok(self.files.attachments()?)
     }
 
     async fn needs_prepare(&self, ctx: &Handle) -> TransformResult<bool> {
@@ -317,28 +375,7 @@ impl TransformImpl for ImageTransform {
 
     async fn stage(&self, log: &Log, ctx: &Handle, env: &Environment) -> TransformResult<()> {
         let id = self.get_unique_id(ctx).await?;
-        let bin = Path::new(BIN);
-        stage_scripts(log, &id, env, &self.addr, bin, SCRIPTS).await?;
-        tools()?
-            .stage(log, &id, env, bin)
-            .await
-            .map_err(super::super::Error::from)?;
-        if let Some(ovf) = &self.ovf_template {
-            env.write_bytes(&bin.join("template.ovf"), ovf).await?;
-        }
-        if let Some(bundle) = &self.ca_bundle {
-            env.create_dir(Path::new("certs")).await?;
-            env.write_bytes(Path::new("certs/ca-bundle.crt"), bundle)
-                .await?;
-        }
-        // `imghelper` writes derived files next to the Secure Boot keys, and a zeroed shim
-        // certificate when Secure Boot is off, so `sbkeys/` is a directory of links.
-        env.create_dir(Path::new("sbkeys")).await?;
-        super::super::stage_secret_links(log, &id, env, &self.addr, &self.secrets()?).await?;
-        env.create_dir(Path::new("roles")).await?;
-        let root_json = self.root_json.as_deref().unwrap_or(b"{}");
-        env.write_bytes(Path::new("roles/root.json"), root_json)
-            .await?;
+        self.files.stage(log, &id, env, &self.addr, SCRIPTS).await?;
         for (_, dir) in DIRS {
             env.create_dir(Path::new(dir)).await?;
         }
@@ -351,13 +388,14 @@ impl TransformImpl for ImageTransform {
             .iter()
             .zip(transform_ids(ctx, &self.addr, &self.guests).await?)
         {
+            // The artifact holds `<version-full>/`, as `rpm2img` writes it.
             let dir = Path::new(GUESTS).join(guest_dir(
                 &self.cfg,
                 self.arch,
                 &self.build_id,
                 &guest.name,
             ));
-            stage_id(ctx, env, image, &dir).await?;
+            stage_id(ctx, env, image, dir.parent().unwrap_or(&dir)).await?;
         }
         stage_external_kits(
             ctx,

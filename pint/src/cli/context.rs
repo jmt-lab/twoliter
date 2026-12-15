@@ -46,7 +46,18 @@ pub(super) fn schema(
         .validate(ValidateOptions { require_lock })
         .context(ValidationSnafu)?;
     let extra: std::collections::HashMap<String, String> = extra.iter().cloned().collect();
-    let options = crate::lower::Options::new(&project.model, &extra);
+    let mut options = crate::lower::Options::new(&project.model, &extra);
+    let target = match &args.command {
+        super::Command::Build(b) => Some(&b.target),
+        super::Command::Export(e) => Some(&e.target),
+        _ => None,
+    };
+    if let Some(super::BuildTarget::Repack(r)) = target
+        && let Some(dir) = &r.input_dir
+    {
+        let dir = std::path::absolute(dir).context(super::CurrentDirSnafu)?;
+        options.repack_inputs.insert(r.target.name.clone(), dir);
+    }
     let mut schema = crate::lower::to_edo_with(&project.model, &options).context(LowerSnafu)?;
     schema.merge(&project.overlay);
     schema.propagate();

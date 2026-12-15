@@ -87,6 +87,14 @@ pub fn register(ctx: &Context) {
             ))
         }),
     );
+    registry.register_transform(
+        "variant-repack",
+        Arc::new(async |element, ctx| {
+            Ok(Transform::new(
+                transform::variant::repack::RepackTransform::new(&element, &ctx).await?,
+            ))
+        }),
+    );
     registry.register_source(
         "kit-image",
         Arc::new(async |element, ctx| {

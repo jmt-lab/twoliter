@@ -217,6 +217,10 @@ pub fn variant_kmodkit_addr(name: &str) -> String {
     format!("//variants/{name}/kmodkit")
 }
 
+pub fn variant_repack_addr(name: &str) -> String {
+    format!("//variants/{name}/repack")
+}
+
 pub(crate) fn addr(s: &str) -> Result<Addr> {
     Addr::parse(s)
         .map_err(Box::new)
@@ -265,6 +269,9 @@ fn scopes(scopes: Vec<(&str, Vec<String>)>) -> Result<SourceMap> {
 pub struct Options {
     /// Where image builds get their signing material.
     pub signing: crate::secrets::SigningConfig,
+    /// Host directories of images to repack instead of the built ones, by variant
+    /// (`pint build repack --input-dir`).
+    pub repack_inputs: BTreeMap<String, std::path::PathBuf>,
 }
 
 impl Options {
@@ -272,6 +279,7 @@ impl Options {
     pub fn new(model: &ProjectModel, args: &std::collections::HashMap<String, String>) -> Self {
         Self {
             signing: crate::secrets::SigningConfig::resolve(&model.root, args),
+            repack_inputs: BTreeMap::new(),
         }
     }
 }
@@ -948,14 +956,48 @@ impl Lowering<'_> {
         };
         let migrations_at = variant_migrations_addr(&variant.name);
         let kmodkit_at = variant_kmodkit_addr(&variant.name);
+        let repack_at = variant_repack_addr(&variant.name);
         for (at, kind) in [
             (&repo_at, "variant-repo"),
             (&image_at, "variant-image"),
             (&migrations_at, "variant-migrations"),
             (&kmodkit_at, "variant-kmodkit"),
+            (&repack_at, "variant-repack"),
         ] {
             let mut cfg = config(at, &cfg)?;
             let mut env = &self.sdk_isolated;
+            let mut source_scopes = vec![
+                ("kits", external_addrs.clone()),
+                ("sdk", vec![sdk_addr(model)]),
+            ];
+            if kind == "variant-repack" {
+                // Repacking re-signs, and twoliter's stage always has the network.
+                cfg.insert(PROJECT_ROOT.to_string(), json!(model.root));
+                cfg.insert(
+                    crate::secrets::SIGNING.to_string(),
+                    serde_json::to_value(signing).context(ConfigSnafu { addr: at.as_str() })?,
+                );
+                env = &self.sdk_open;
+                source_scopes = vec![("sdk", vec![sdk_addr(model)])];
+                if let Some(dir) = self.options.repack_inputs.get(&variant.name) {
+                    let input = format!("{at}/input");
+                    self.sources.insert(
+                        addr(&input)?,
+                        element(
+                            &input,
+                            "local",
+                            None,
+                            None,
+                            BTreeMap::from([
+                                ("path".to_string(), json!(dir)),
+                                ("out".to_string(), json!(".")),
+                            ]),
+                        )?,
+                    );
+                    source_scopes
+                        .push((crate::transform::variant::repack::IMAGES_SCOPE, vec![input]));
+                }
+            }
             if kind == "variant-image" {
                 cfg.insert(PROJECT_ROOT.to_string(), json!(model.root));
                 cfg.insert(
@@ -966,16 +1008,7 @@ impl Lowering<'_> {
             }
             self.transforms.insert(
                 addr(at)?,
-                element(
-                    at,
-                    kind,
-                    Some(env),
-                    Some(scopes(vec![
-                        ("kits", external_addrs.clone()),
-                        ("sdk", vec![sdk_addr(model)]),
-                    ])?),
-                    cfg,
-                )?,
+                element(at, kind, Some(env), Some(scopes(source_scopes)?), cfg)?,
             );
         }
         Ok(())
@@ -1088,10 +1121,12 @@ mod test {
                 "//variants/aws-dev",
                 "//variants/aws-dev/kmodkit",
                 "//variants/aws-dev/migrations",
+                "//variants/aws-dev/repack",
                 "//variants/aws-dev/repo",
                 "//variants/metal-dev",
                 "//variants/metal-dev/kmodkit",
                 "//variants/metal-dev/migrations",
+                "//variants/metal-dev/repack",
                 "//variants/metal-dev/repo",
             ]
         );
@@ -1369,5 +1404,56 @@ mod test {
         assert!(env(&options).starts_with(SDK_ISOLATED));
         std::fs::write(tmp.path().join("kms-sign.json"), "{}").unwrap();
         assert!(env(&options).starts_with(SDK_OPEN));
+    }
+
+    /// Repacking depends on the built images, or takes a host directory as a `local` source.
+    #[test]
+    fn repack_input_is_the_build_or_a_host_dir() {
+        let mut m = model();
+        m.variants.insert(
+            "aws-dev".into(),
+            Variant {
+                name: "aws-dev".into(),
+                dir: "variants/aws-dev".into(),
+                manifest: Default::default(),
+                local_packages: Default::default(),
+                kits: Default::default(),
+            },
+        );
+        let at = Addr::parse("//variants/aws-dev/repack").unwrap();
+        let mut options = Options::new(&m, &Default::default());
+        let schema = to_edo_with(&m, &options).unwrap();
+        let repack = &schema.transforms()[&at];
+        assert_eq!(repack.kind, "variant-repack");
+        assert!(
+            repack
+                .environment
+                .as_ref()
+                .unwrap()
+                .to_string()
+                .starts_with(SDK_OPEN)
+        );
+        assert!(
+            !schema
+                .sources()
+                .keys()
+                .any(|a| a.to_string().contains("repack"))
+        );
+
+        options
+            .repack_inputs
+            .insert("aws-dev".into(), "/images/aws-dev".into());
+        let schema = to_edo_with(&m, &options).unwrap();
+        let input = &schema.sources()[&Addr::parse("//variants/aws-dev/repack/input").unwrap()];
+        assert_eq!(input.kind, "local");
+        assert_eq!(input.config["path"], "/images/aws-dev");
+        let SourceMap::Unresolved(scopes) = schema.transforms()[&at].source.as_ref().unwrap()
+        else {
+            panic!("lowering leaves sources unresolved");
+        };
+        assert_eq!(
+            scopes[crate::transform::variant::repack::IMAGES_SCOPE][0].to_string(),
+            "//variants/aws-dev/repack/input"
+        );
     }
 }

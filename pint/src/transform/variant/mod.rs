@@ -1,10 +1,11 @@
 //! The variant transforms: `variant-repo` downloads the RPMs an image installs,
 //! `variant-image` builds the images from them, `variant-migrations` and `variant-kmodkit`
-//! archive the migrations and the kmod kit.
+//! archive the migrations and the kmod kit, and `variant-repack` repacks the images.
 
 pub mod image;
 pub mod kmodkit;
 pub mod migrations;
+pub mod repack;
 pub mod repo;
 
 use super::{

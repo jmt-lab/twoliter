@@ -9,7 +9,7 @@ use super::{BuildTarget, EdoSnafu, Error};
 use crate::load::legacy::makefile;
 use crate::lower::{
     kit_addr, kit_pin_element, package_addr, package_instance_addr, variant_addr,
-    variant_kmodkit_addr, variant_migrations_addr,
+    variant_kmodkit_addr, variant_migrations_addr, variant_repack_addr,
 };
 use crate::model::{KitName, PackageName, ProjectModel};
 use buildsys::manifest::SupportedArch;
@@ -79,6 +79,8 @@ pub struct Exports {
     pub packages: BTreeSet<PackageName>,
     pub kits: BTreeSet<KitName>,
     pub variant: Option<String>,
+    /// The variant's repacked images, which replace its images.
+    pub repack: Option<String>,
 }
 
 /// The packages and local kits a build of `target` produces, as twoliter's `build-package`,
@@ -99,6 +101,11 @@ pub fn exports(model: &ProjectModel, target: &BuildTarget) -> Exports {
                 kits = model.kit_closure(&variant.kits);
             }
             out.variant = Some(t.name.clone());
+        }
+        // `repack-variant` only writes the images.
+        BuildTarget::Repack(r) => {
+            out.repack = Some(r.target.name.clone());
+            return out;
         }
     }
     // A kit's packages need kits of their own, whose packages need more: build both sets up
@@ -418,22 +425,25 @@ pub async fn export(
     }
     let mut variant = None;
     if let Some(name) = &exports.variant {
-        let what = format!("variant `{name}`");
-        let images = (stored(ctx, &variant_addr(name), &what).await?, what);
-        let mut archives = Vec::new();
+        let mut artifacts = Vec::new();
         for (at, what) in [
-            (
-                variant_migrations_addr(name),
-                format!("the migrations of variant `{name}`"),
-            ),
-            (
-                variant_kmodkit_addr(name),
-                format!("the kmod kit of variant `{name}`"),
-            ),
+            (variant_addr(name), "images"),
+            (variant_migrations_addr(name), "migrations"),
+            (variant_kmodkit_addr(name), "kmod kit"),
         ] {
-            archives.push((stored(ctx, &at, &what).await?, what));
+            let what = format!("the {what} of variant `{name}`");
+            artifacts.push((stored(ctx, &at, &what).await?, what));
         }
-        variant = Some((name, images, archives));
+        variant = Some((name, artifacts));
+    }
+    let mut repack = None;
+    if let Some(name) = &exports.repack {
+        let what = format!("the repacked images of `{name}`");
+        repack = Some((
+            name,
+            stored(ctx, &variant_repack_addr(name), &what).await?,
+            what,
+        ));
     }
 
     for (name, id, what) in &packages {
@@ -456,27 +466,63 @@ pub async fn export(
         )
         .await?;
     }
-    if let Some((name, (id, what), archives)) = &variant {
+    if let Some((name, artifacts)) = &variant {
         let version_full = format!("{}-{build_id}", model.release_version);
         let dest = layout.variant_dir(&arch, name, &version_full);
         clear(&dest).await?;
-        // The images, then the migrations and kmod kit archives, which hold
-        // `<version-full>/...`: twoliter's `variant` stage merges all three.
-        unpack(ctx, id, what, &dest).await?;
+        // Each artifact holds `<version-full>/`, as the scripts write their output; twoliter's
+        // `variant` stage merges the images, migrations, and kmod kit into it.
         let parent = dest.parent().unwrap_or(&dest).to_path_buf();
-        for (id, what) in archives {
+        for (id, what) in artifacts {
             unpack(ctx, id, what, &parent).await?;
         }
-        let latest = dest.with_file_name(LATEST);
-        match tokio::fs::remove_file(&latest).await {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(&latest)(e).into()),
-            _ => {}
-        }
-        tokio::fs::symlink(&version_full, &latest)
-            .await
-            .map_err(io(&latest))?;
+        link_latest(&dest, &version_full).await?;
+    }
+    if let Some((name, id, what)) = &repack {
+        let version_full = format!("{}-{build_id}", model.release_version);
+        let dest = layout.variant_dir(&arch, name, &version_full);
+        let parent = dest.parent().unwrap_or(&dest).to_path_buf();
+        replace_dir(ctx, id, what, &parent).await?;
+        link_latest(&dest, &version_full).await?;
+        return Ok(());
     }
     export_external_kits(ctx, model, &layout, &arch).await
+}
+
+/// Replaces `dir` with the artifact `id`, as `imgrepack` empties the variant's directory before
+/// it writes the repacked images. The artifact is unpacked next to `dir` first, so an unpack
+/// that fails leaves `dir` as it was.
+async fn replace_dir(ctx: &Context, id: &Id, what: &str, dir: &Path) -> crate::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let above = dir.parent().unwrap_or(Path::new("."));
+    tokio::fs::create_dir_all(above).await.map_err(io(above))?;
+    let staged = tempfile::Builder::new()
+        .prefix(".pint-export-")
+        .tempdir_in(above)
+        .map_err(io(above))?;
+    unpack(ctx, id, what, staged.path()).await?;
+    // As `create_dir_all` would have made it, not the temporary directory's 0700.
+    tokio::fs::set_permissions(staged.path(), std::fs::Permissions::from_mode(0o755))
+        .await
+        .map_err(io(staged.path()))?;
+    clear(dir).await?;
+    tokio::fs::rename(staged.path(), dir)
+        .await
+        .map_err(io(dir))?;
+    Ok(())
+}
+
+/// Points `latest` next to `dest` at it, as `build-variant` does.
+async fn link_latest(dest: &Path, version_full: &str) -> crate::Result<()> {
+    let latest = dest.with_file_name(LATEST);
+    match tokio::fs::remove_file(&latest).await {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(&latest)(e).into()),
+        _ => {}
+    }
+    tokio::fs::symlink(version_full, &latest)
+        .await
+        .map_err(io(&latest))?;
+    Ok(())
 }
 
 /// Writes the OCI archive of the kit image `id` next to its repository `repo`, replacing the
@@ -730,6 +776,20 @@ mod test {
         for dir in &outputs {
             assert!(dir.join("old").exists(), "{} was cleared", dir.display());
         }
+        // A repack replaces every version of the variant, so it keeps them all until then.
+        let earlier = layout.variant_dir(&arch, "hello-ootb", "0.0.1-earlier");
+        std::fs::create_dir_all(&earlier).unwrap();
+        std::fs::write(earlier.join("old.img"), "old").unwrap();
+        let repack = BuildTarget::Repack(super::super::RepackTarget {
+            target: super::super::Target {
+                name: "hello-ootb".into(),
+                args: Vec::new(),
+            },
+            input_dir: None,
+        });
+        // It fails resolving the repack, which needs a signing profile the project lacks.
+        assert!(export(&ctx, &model, &repack).await.is_err());
+        assert!(earlier.join("old.img").exists());
     }
 
     #[test]

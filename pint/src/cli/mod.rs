@@ -93,8 +93,20 @@ pub enum BuildTarget {
     Package(Target),
     /// Build a local kit.
     Kit(Target),
-    /// Build a variant's images.
+    /// Build a variant's images, migrations, and kmod kit.
     Variant(Target),
+    /// Repack a variant's images, re-signing them with the current signing profile.
+    Repack(RepackTarget),
+}
+
+impl BuildTarget {
+    /// The name and arguments of the target.
+    pub fn target(&self) -> &Target {
+        match self {
+            Self::Package(t) | Self::Kit(t) | Self::Variant(t) => t,
+            Self::Repack(r) => &r.target,
+        }
+    }
 }
 
 #[derive(Parser, Debug, Clone)]
@@ -103,6 +115,16 @@ pub struct Target {
     /// An edo argument, `KEY=VALUE`. Repeatable.
     #[arg(long = "arg", short = 'a', value_parser = parse_key_val)]
     pub args: Vec<(String, String)>,
+}
+
+#[derive(Parser, Debug, Clone)]
+pub struct RepackTarget {
+    #[command(flatten)]
+    pub target: Target,
+    /// Repack the images in this directory, such as a twoliter-built
+    /// `build/images/<arch>-<variant>/<version>`, instead of the variant's pint build.
+    #[arg(long)]
+    pub input_dir: Option<PathBuf>,
 }
 
 #[derive(Parser, Debug)]
@@ -385,14 +407,22 @@ fn parse_addr(addr: &str) -> crate::Result<edo::context::Addr> {
 }
 
 /// The addresses `pint build` builds, in order, from the project model, or `None` for a variant
-/// that does not support the target arch, which buildsys skips too. A variant builds its images,
-/// migrations, and kmod kit, the outputs of twoliter's `variant` stage.
+/// (or a repack of one) that does not support the target arch, which buildsys skips too. A
+/// variant builds its images, migrations, and kmod kit, the outputs of twoliter's `variant`
+/// stage.
 fn build_addr<'a>(
     args: &Args,
     target: &'a BuildTarget,
 ) -> crate::Result<Option<(Vec<String>, &'a Target)>> {
     let project = load(&args.root()?, &args.load_options())?;
     let model = &project.model;
+    let variant = |name: &str| {
+        let variant = model.variants.get(name).context(UnknownSnafu {
+            what: "variant",
+            name,
+        })?;
+        supports_target_arch(args, variant)
+    };
     Ok(Some(match target {
         BuildTarget::Package(t) => {
             model.packages.get(&t.name).context(UnknownSnafu {
@@ -408,30 +438,15 @@ fn build_addr<'a>(
             })?;
             (vec![crate::lower::kit_addr(&kit.vendor, &kit.name)], t)
         }
+        BuildTarget::Repack(r) => {
+            let t = &r.target;
+            if !variant(&t.name)? {
+                return Ok(None);
+            }
+            (vec![crate::lower::variant_repack_addr(&t.name)], t)
+        }
         BuildTarget::Variant(t) => {
-            let variant = model.variants.get(&t.name).context(UnknownSnafu {
-                what: "variant",
-                name: &t.name,
-            })?;
-            let vars: HashMap<String, String> = args
-                .arch
-                .iter()
-                .map(|arch| (crate::transform::ARG_ARCH.to_string(), arch.clone()))
-                .collect();
-            let arch = crate::transform::target_arch(&vars).map_err(|e| Error::Arch {
-                message: e.to_string(),
-            })?;
-            if let Some(arches) = &variant.manifest.supported_arches
-                && !arches.contains(&arch)
-            {
-                let mut supported: Vec<String> = arches.iter().map(|a| a.to_string()).collect();
-                supported.sort();
-                eprintln!(
-                    "warning: skipping variant `{}`: {arch} is not one of its supported \
-                     architectures ({})",
-                    t.name,
-                    supported.join(", ")
-                );
+            if !variant(&t.name)? {
                 return Ok(None);
             }
             (
@@ -444,6 +459,33 @@ fn build_addr<'a>(
             )
         }
     }))
+}
+
+/// Whether `variant` supports the target arch of `args`, warning when it does not, as buildsys
+/// does before it skips building or repacking the variant.
+fn supports_target_arch(args: &Args, variant: &crate::model::Variant) -> crate::Result<bool> {
+    let vars: HashMap<String, String> = args
+        .arch
+        .iter()
+        .map(|arch| (crate::transform::ARG_ARCH.to_string(), arch.clone()))
+        .collect();
+    let arch = crate::transform::target_arch(&vars).map_err(|e| Error::Arch {
+        message: e.to_string(),
+    })?;
+    match &variant.manifest.supported_arches {
+        Some(arches) if !arches.contains(&arch) => {
+            let mut supported: Vec<String> = arches.iter().map(|a| a.to_string()).collect();
+            supported.sort();
+            eprintln!(
+                "warning: skipping variant `{}`: {arch} is not one of its supported \
+                 architectures ({})",
+                variant.name,
+                supported.join(", ")
+            );
+            Ok(false)
+        }
+        _ => Ok(true),
+    }
 }
 
 fn run_tool(tool: Tool) -> ExitCode {
@@ -552,6 +594,37 @@ mod test {
         assert_eq!(target.args, vec![("k".to_string(), "v".to_string())]);
     }
 
+    /// A variant that does not support the target arch is skipped, built or repacked.
+    #[test]
+    fn unsupported_arches_are_skipped() {
+        let (_dir, root) = crate::test_util::project_copy("local-kit");
+        let manifest = root.join("variants/hello-ootb/Cargo.toml");
+        let body = std::fs::read_to_string(&manifest).unwrap().replace(
+            "[package.metadata.build-variant]\n",
+            "[package.metadata.build-variant]\nsupported-arches = [\"x86_64\"]\n",
+        );
+        std::fs::write(&manifest, body).unwrap();
+        let project = root.to_str().unwrap();
+        for kind in ["variant", "repack"] {
+            for (arch, built) in [("x86_64", true), ("aarch64", false)] {
+                let args = parse(&[
+                    "--project",
+                    project,
+                    "--arch",
+                    arch,
+                    "build",
+                    kind,
+                    "hello-ootb",
+                ]);
+                let Command::Build(build) = &args.command else {
+                    panic!("expected build");
+                };
+                let addrs = build_addr(&args, &build.target).unwrap();
+                assert_eq!(addrs.is_some(), built, "{kind} on {arch}");
+            }
+        }
+    }
+
     #[test]
     fn parses_debug_and_update() {
         assert!(matches!(
@@ -578,6 +651,25 @@ mod test {
         };
         assert!(build.legacy_layout);
         assert!(Args::try_parse_from(["pint", "build", "image", "x"]).is_err());
+        let Command::Build(build) = parse(&[
+            "build",
+            "repack",
+            "aws-dev",
+            "--input-dir",
+            "images",
+            "-a",
+            "k=v",
+        ])
+        .command
+        else {
+            panic!("expected build");
+        };
+        let BuildTarget::Repack(repack) = build.target else {
+            panic!("expected repack");
+        };
+        assert_eq!(repack.input_dir, Some(PathBuf::from("images")));
+        assert_eq!(repack.target.name, "aws-dev");
+        assert_eq!(repack.target.args.len(), 1);
         assert!(Args::try_parse_from(["pint", "fetch", "//x", "-a", "novalue"]).is_err());
     }
 }
