@@ -64,15 +64,25 @@ runs themselves are still to be done and are what closes this phase.
 
 ## Phase 3: full build parity
 
-- [ ] `eif`, `kmodkit`, `migrations`, and `repack` transforms
+- [x] EIF variants and guest images in `variant-image` (no separate `eif` transform), and the
+      `variant-kmodkit`, `variant-migrations`, and `variant-repack` transforms
       ([08](08-transforms.md)).
-- [ ] Variant-sensitive package instances.
-- [ ] edo secret support (upstream) and pint secret resolution ([09](09-secrets.md)).
-- [ ] Read-only bind mount of the pint binary (upstream edo); the copy fallback until then.
-- [ ] Kit-image parity: the Rust writer against `rpm2kit`.
+- [x] Variant-sensitive package instances, built with their variant's macros and bconds.
+- [x] edo secret support (upstream) and pint secret resolution ([09](09-secrets.md)). edo's
+      secrets shipped in the pinned rev `eb3a490`, so no edo bump was needed.
+- [x] Read-only bind mount of the pint binary (upstream edo, also in the pinned rev), with the
+      `PINT_TOOLS_STAGING=copy` fallback (`tools::stage`, tested by
+      `mount_mode_attaches_binary_read_only`).
+- [x] Kit-image parity: the Rust writer orders its layers as `rpm2kit` does. The SDK-backed
+      parity run against `rpm2kit` is part of the differential runs below.
+- [x] Harness: EIF, PCR, migrations, and kmod kit comparisons, `repack:` targets,
+      `--sbkeys-profile`, and `make pint-diff-nightly`.
 
 **Exit:** the nightly differential suite passes for the representative `bottlerocket` variant set
-on both architectures, including signed and UKI images.
+on both architectures, including signed and UKI images. *Status:* the transforms, secrets, and
+harness are in place; the differential runs (`make pint-diff-nightly ARCH=x86_64` and
+`ARCH=aarch64`, and `cargo test -p integration-tests -- --ignored pint_diff`) are still to be done
+and are what closes this phase.
 
 ## Phase 4: host commands and migration
 
@@ -104,7 +114,7 @@ nightly features or artifact dependencies.
 
 | Risk | Mitigation |
 |---|---|
-| edo lacks secret mounts or bind mounts | Phase 3 depends on upstream work; file the requests in phase 1. The copy fallback covers bind mounts. Signing is blocked without secrets ([09](09-secrets.md#interim)). |
+| edo lacks secret mounts or bind mounts | Resolved: both shipped in the pinned edo rev ([09](09-secrets.md)). |
 | edo API churn | Pinned rev; bumps only in dedicated PRs with the nightly differential run. |
 | Script contract drift between twoliter and pint | Single scripts crate plus contract tests; contract changes touch both callers in one PR. |
 | Large pint binary staged per transform | Bind mount preferred; the copy is about 100 MB per transform at worst, and edo layers dedupe it. |

@@ -169,10 +169,14 @@ that `pint build` uses. `external-kit-metadata.json`, which `twoliter fetch` wri
 exported.
 
 Each kit also gets the OCI archive `rpm2kit` writes, which `twoliter publish-kit` pushes,
-rebuilt from the stored kit image: the same layers, config, and metadata label, with the layers
-in the kit's package order. Every package, kit, and variant directory (and the kit's earlier
+rebuilt from the stored kit image: the same layers, in the stored image's order (`rpm2kit`'s),
+config, and metadata label. Every package, kit, and variant directory (and the kit's earlier
 archives for the arch) is removed before it is written, as buildsys cleans its outputs, so
-files from an earlier build do not linger. The purpose is that `twoliter publish` /
+files from an earlier build do not linger. An export first resolves every artifact it copies
+and finds it in storage, so one that cannot run (nothing built yet, or a missing signing
+profile) fails before it removes anything. A repack, which replaces every version under
+`build/images/<arch>-<variant>/`, is unpacked next to that directory and then moved into its
+place. The purpose is that `twoliter publish` /
 `cargo make ami` / `repo` can consume pint-built artifacts during the transition.
 
 ## Failure behavior

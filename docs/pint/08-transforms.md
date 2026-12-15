@@ -6,8 +6,13 @@ The SDK image is the base of two container environments:
 
 | Addr | Network | Used by |
 |---|---|---|
-| `//sdk-isolated/<sdk>` | off | rpm, kit, variant-*, eif, kmodkit, migrations, repack |
-| `//sdk-open/<sdk>` | on | module bundling (go/cargo vendoring) only |
+| `//sdk-isolated/<sdk>` | off | rpm, kit, variant-repo, variant-image, variant-migrations, variant-kmodkit |
+| `//sdk-open/<sdk>` | on | module bundling (go/cargo vendoring), variant-repack, and variant-image when it signs with KMS |
+
+Signing with AWS KMS reaches AWS: when the sbkeys profile has `kms-sign.json`, or the variant
+signs EIFs (an EIF variant, or a host with `guest-images`) and the `Infra.toml` `[eif]` key is in
+KMS, lowering puts `variant-image` in `//sdk-open`. `variant-repack` is always
+there, as twoliter's `imgrepack` stage runs with `--network host`.
 
 `<sdk>` is a short token of the pinned or locked SDK digest. edo names the image it loads into
 the container runtime after the environment's address (`edo-sdk-isolated-<sdk>`) and reuses an
@@ -32,18 +37,37 @@ stage it replaces, in the same order and as the same user, and satisfies each sc
 | `bundle-modules` | `//packages/<p>/bundle/<file>` | `vendor-go-modules` / `vendor-cargo-modules` (the bodies `docker-go` / `docker-cargo` run for buildsys) | none | new |
 | `kit` | `//kits/<v>/<k>` | `build-kit` (runs `rpm2kit`) | none | `src/kit/transform.rs`; see note |
 | `variant-repo` | `//variants/<v>/repo` | `rpm-macros-and-bconds`, `build-metadata-rpm`, `fetch-variant-rpms` | none | `src/variant/repo/transform.rs` |
-| `variant-image` | `//variants/<v>` | `build-variant-image` (runs `rpm2img` with `imghelper`, `partyplanner`, `guest-images-helper`) | `ukisys` | `src/variant/rpm2img/mod.rs` |
-| `eif` | `//variants/<v>/eif` | `rpm2eif` / `eif2eif` (+ `eif-sign-helper`) | `eif-builder` | new |
-| `kmodkit` | `//variants/<v>/kmodkit` | `build-kmodkit` (runs `rpm2kmodkit`) | none | new |
-| `migrations` | `//variants/<v>/migrations` | `build-migrations` (runs `rpm2migrations`) | none | new |
-| `repack` | `//variants/<v>/repack` | `repack-variant-image` (runs `img2img`) | `ukisys`, `eif-builder` | new |
+| `variant-image` | `//variants/<v>` | `build-variant-image` (runs `rpm2img` with `imghelper`, `partyplanner`, `guest-images-helper`, or `rpm2eif` with `eif-sign-helper` for EIF variants) | `ukisys`, `pcrsys`, `eif-builder` | `src/variant/rpm2img/mod.rs` |
+| `variant-kmodkit` | `//variants/<v>/kmodkit` | `build-kmodkit` (runs `rpm2kmodkit`) | none | new |
+| `variant-migrations` | `//variants/<v>/migrations` | `build-migrations` (runs `rpm2migrations`) | none | new |
+| `variant-repack` | `//variants/<v>/repack` | `repack-variant-image` (runs `img2img`, or `eif2eif` for EIF variants) | `ukisys`, `pcrsys`, `eif-builder` | new |
 | `advisory-check` | `//advisory-check` | none (host, `advisory-checker` lib) | none | `src/rpm/advisory` (to be replaced by the lib) |
+
+**EIF note:** EIF variants are built by `variant-image`, not a separate transform:
+`build-variant-image` already dispatches to `rpm2eif`, as it does for twoliter. A host variant's
+`guest-images` add each guest's `//variants/<guest>` to its dependencies; the guest images are
+staged under `guests/build/images/<arch>-<guest>/`, which `rpm2img` reads through
+`GUEST_IMAGES_ROOT` (twoliter's `/bypass`), and `GUEST_IMAGES` is formatted as buildsys formats
+it. Validation rejects an unknown guest, a variant that embeds itself, a cycle, bad install
+paths, and an EIF host, as buildsys does.
+
+**Variant outputs:** `pint build variant <v>` builds `//variants/<v>`, `//variants/<v>/migrations`,
+and `//variants/<v>/kmodkit`, the three stages twoliter's `variant` target merges, and
+`--legacy-layout` unpacks all three into `build/images/<arch>-<v>/<version-full>/`.
+`pint build repack <v>` repacks `//variants/<v>` by default; with `--input-dir DIR` it repacks the
+images in `DIR` instead (for example a twoliter build), which lowering adds as a `local` source in
+the `images` scope, so its contents go into the unique-id. Both skip, with a warning, a variant
+whose `supported-arches` leaves out the target arch, as buildsys does.
 
 **Kit note:** the PoC's kit transform builds the OCI kit image in Rust, while twoliter uses
 `rpm2kit` plus `ocihelper`/`krane`. Phase 1 keeps the PoC Rust writer (it has no `krane`
 dependency). It must reach output parity with `rpm2kit`: the same repodata, OCI labels, and layer
 digests for identical inputs, verified by [11](11-testing.md). If parity can't be reached,
-`rpm2kit` runs in the container and the result is packed with `ocilot`.
+`rpm2kit` runs in the container and the result is packed with `ocilot`. `rpm2kit` collects its
+layers in a bash associative array keyed by digest, so its manifest lists them in bash's hash
+order, not by name; the Rust writer orders its layers the same way
+(`transform::kit::bash_assoc_order`, checked against the host's bash), and the exported OCI
+archive keeps that order.
 
 ## Unique-id inputs
 
@@ -95,4 +119,13 @@ key among the variants that install it, at `//packages/<p>@<key>`. The key is th
 own sensitivity key, extended with `+<key>` for each dependency instance whose key differs
 (`//packages/p@aws+aws-dev` for a platform-sensitive `p` that requires a family-sensitive
 package). Variants, and keyed instances, depend on each package's instance for that variant.
-This mirrors buildsys's behavior of rebuilding per variant.
+
+Keyed instances build for their variant: the `rpm` config carries a `variant-scope` with the
+variant's RPM macros and bconds for the package's sensitivity (`Variant::rpm_macros`). A
+`platform`, `runtime`, `family`, or `flavor` sensitivity gets only that dimension's
+`%_cross_variant_<dim>` macro and `%bcond_without <value>_<dim>`; `variant-sensitive = true` gets
+everything `rpm-macros-and-bconds` writes, image-feature bconds included. A composite `+` key
+selects inputs only, not macros. The bconds start the staged spec, which `rpmbuild-prepare`
+appends the package's spec to, and the macros are appended to `.rpmmacros` after
+`rpmbuild-prepare`. The shared `//packages/<p>` build stays variant-neutral, so its bconds are
+off. buildsys rejects variant-sensitive packages, so twoliter has no equivalent.

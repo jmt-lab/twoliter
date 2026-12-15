@@ -49,16 +49,28 @@ builds: RPM headers (`rpm -qp --qf`, with only the dist-tag build timestamp norm
 payloads (`rpm2cpio`, each file's mode and sha256), each kit's `primary.xml` package set, its
 RPMs, and its OCI archive (the ordered layer digests of each platform's manifest; an archive in
 one build only is a difference), and variant images through `reprosys`'s library comparison
-(`.qcow2` and `.vmdk` images are converted to raw with `qemu-img` first). `pint-diff run`
+(`.qcow2` and `.vmdk` images are converted to raw with `qemu-img` first). Phase 3 adds, in
+each variant's image directory: every EIF's `eif-builder describe` summary, with the sha256 of
+each section other than METADATA and SIGNATURE (without
+`BuildToolVersion`, which names the tool, and the METADATA and SIGNATURE section sizes that
+follow from it and from the signature), `pcr-predictions.json`, and the migrations and kmod kit
+archives (each member's path, mode, and sha256, or link target) or their `.no-migrations` /
+`.no-kmod-kit` markers. A `repack:<variant>` target builds the variant with both tools, then
+repacks it with twoliter's `repack-variant` and `pint build repack`. `--sbkeys-profile DIR`
+copies one signing profile into both checkouts, in place of any profile of that name they have,
+and selects it for both tools, so they sign with the same keys. `pint-diff run`
 copies a checkout twice, afresh on every run, builds one copy with twoliter and the other with
 `pint build --legacy-layout`, and compares them; `pint-diff compare` compares two built roots,
 and fails when nothing was compared.
 
-- `cargo test -p integration-tests -- --ignored pint_diff` runs it for `local-kit` and
-  `external-kit` (x86_64).
+- `cargo test -p integration-tests -- --ignored pint_diff` runs it for `local-kit` (including
+  a repack), `external-kit`, and `guest-images-kit` (x86_64). Variants with Secure Boot need
+  `PINT_DIFF_SBKEYS_PROFILE` set to a profile from `sbkeys/generate-local-sbkeys`.
 - `make pint-diff REPO=<checkout> [TARGET=<kind>:<name> ...] [ARCH=...]` runs it against an
   external checkout such as `bottlerocket-core-kit` or `bottlerocket-kernel-kit`; the default
-  target is every kit.
+  target is every kit. `SBKEYS_PROFILE=<dir>` passes `--sbkeys-profile`.
+- `make pint-diff-nightly REPO=<bottlerocket> SBKEYS_PROFILE=<dir> ARCH=<arch>` runs the
+  representative variant set of the nightly tier (`PINT_DIFF_NIGHTLY_VARIANTS`).
 
 ### Tiers
 
