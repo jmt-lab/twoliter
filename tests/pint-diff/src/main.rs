@@ -34,13 +34,17 @@ enum Cmd {
         twoliter: PathBuf,
         #[arg(long)]
         pint: PathBuf,
-        /// `package:<name>`, `kit:<name>`, or `variant:<name>`. Repeatable; defaults to every
-        /// kit.
+        /// `package:<name>`, `kit:<name>`, `variant:<name>`, or `repack:<variant>`. Repeatable;
+        /// defaults to every kit.
         #[arg(long = "target")]
         targets: Vec<Target>,
         /// Where the copies are built; a temporary directory by default.
         #[arg(long)]
         work_dir: Option<PathBuf>,
+        /// A Secure Boot signing profile directory (from `sbkeys/generate-local-sbkeys`),
+        /// copied into both checkouts so both tools sign with the same keys.
+        #[arg(long)]
+        sbkeys_profile: Option<PathBuf>,
     },
 }
 
@@ -54,6 +58,7 @@ fn main() -> ExitCode {
             pint,
             targets,
             work_dir,
+            sbkeys_profile,
         } => (|| {
             let targets = if targets.is_empty() {
                 default_targets(&repo)?
@@ -67,6 +72,7 @@ fn main() -> ExitCode {
                 pint,
                 arch: args.arch.clone(),
                 env: Vec::new(),
+                sbkeys_profile,
             };
             build_and_diff(&repo, &work, &tools, &targets)
         })(),

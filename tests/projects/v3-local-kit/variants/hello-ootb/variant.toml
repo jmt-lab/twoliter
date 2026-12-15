@@ -1,4 +1,4 @@
-# `uefi-secure-boot` is left out: it needs sbkeys, which pint supports from phase 3.
+# `uefi-secure-boot` is left out, so the fixture builds without a signing profile in `sbkeys/`.
 [variant]
 included-packages = ["pkg-e"]
 kernel-parameters = []

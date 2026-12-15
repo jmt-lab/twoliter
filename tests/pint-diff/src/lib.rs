@@ -8,6 +8,9 @@
 //!   the layer digests of the kit's OCI archive when both builds wrote one.
 //! - Variant images, under `build/images/<arch>-<variant>/latest/`: `reprosys`'s comparison of
 //!   the OS and data images (raw `.img.lz4`, or `.qcow2`/`.vmdk` converted with `qemu-img`).
+//! - Beside them: each EIF's `eif-builder describe` summary, `pcr-predictions.json`, and the
+//!   migrations and kmod kit archives (member paths, modes, and digests) or their
+//!   `.no-migrations` / `.no-kmod-kit` markers.
 //!
 //! Known nondeterminism is normalized: the build timestamp of the `.<timestamp>.<build-id>.br1`
 //! dist tag in RPM releases. Anything else that differs is reported.
@@ -462,6 +465,7 @@ fn diff_images(report: &mut Report, e: &LegacyLayout, a: &LegacyLayout, arch: &s
             e.images.join(&variant).join(LATEST),
             a.images.join(&variant).join(LATEST),
         );
+        diff_variant_files(report, &what, &ed, &ad)?;
         let ((eo, edata), (ao, adata)) = (images(&ed)?, images(&ad)?);
         let (eo, ao) = match (eo, ao) {
             (Some(eo), Some(ao)) => (eo, ao),
@@ -501,6 +505,137 @@ fn diff_images(report: &mut Report, e: &LegacyLayout, a: &LegacyLayout, arch: &s
                 .map(|r| r.name.clone())
                 .collect();
             report.differ(format!("{what}: images differ in {failed:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// The regular files in `dir` whose names end with `suffix`, by name. Links, such as the
+/// unversioned names the scripts add, are left out.
+fn files_ending(dir: &Path, suffix: &str) -> Result<BTreeMap<String, PathBuf>> {
+    let mut out = BTreeMap::new();
+    for path in entries(dir)? {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name.ends_with(suffix) && !path.is_symlink() && path.is_file() {
+            out.insert(name, path);
+        }
+    }
+    Ok(out)
+}
+
+/// `eif-builder describe` of the EIF at `path`, with the sha256 of each section's contents,
+/// without what names the tool that built it: `BuildToolVersion` (twoliter's version, or
+/// pint's), and so the METADATA section's size, and the SIGNATURE section's size, which varies
+/// with the signature. Those two sections are not hashed; the metadata is compared as `describe`
+/// decodes it.
+fn eif_summary(path: &Path) -> Result<serde_json::Value> {
+    use sha2_0_11::{Digest, Sha256};
+    let mut value = eif_builder::describe_eif(path)
+        .map_err(|e| anyhow::anyhow!("describing {}: {e}", path.display()))?;
+    let body = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let sections = eif_builder::read_sections(&body)
+        .map_err(|e| anyhow::anyhow!("reading the sections of {}: {e}", path.display()))?;
+    let summaries = value["sections"]
+        .as_array_mut()
+        .with_context(|| format!("describing {}: no sections", path.display()))?;
+    for (summary, section) in summaries.iter_mut().zip(&sections) {
+        if !matches!(summary["type"].as_str(), Some("METADATA" | "SIGNATURE")) {
+            summary["sha256"] = hex(&Sha256::digest(&section.data)).into();
+        }
+    }
+    fn strip(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                map.remove("BuildToolVersion");
+                if matches!(
+                    map.get("type").and_then(|t| t.as_str()),
+                    Some("METADATA" | "SIGNATURE")
+                ) {
+                    map.remove("size");
+                }
+                map.values_mut().for_each(strip);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    strip(&mut value);
+    Ok(value)
+}
+
+/// Every member of the tar archive at `path`, `xz`-compressed when its name says so, as
+/// `<path> <mode> <sha256>` for files and `<path> <mode> -> <target>` for links, sorted.
+fn archive_members(path: &Path) -> Result<Vec<String>> {
+    use sha2_0_11::{Digest, Sha256};
+    let body = if path.extension().is_some_and(|e| e == "xz") {
+        output(Command::new("xz").args(["-dc"]).arg(path))?
+    } else {
+        std::fs::read(path).with_context(|| format!("reading {}", path.display()))?
+    };
+    let mut members = Vec::new();
+    let mut archive = tar::Archive::new(body.as_slice());
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        let name = entry.path()?.display().to_string();
+        let mode = entry.header().mode()?;
+        let line = match entry.link_name()? {
+            Some(target) => format!("{name} {mode:o} -> {}", target.display()),
+            None => {
+                let mut data = Vec::new();
+                entry.read_to_end(&mut data)?;
+                format!("{name} {mode:o} {}", hex(&Sha256::digest(&data)))
+            }
+        };
+        members.push(line);
+    }
+    members.sort();
+    Ok(members)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Compares the files of the variant directories `e` and `a` other than the disk images.
+fn diff_variant_files(report: &mut Report, what: &str, e: &Path, a: &Path) -> Result<()> {
+    for marker in [".no-migrations", ".no-kmod-kit"] {
+        match (e.join(marker).exists(), a.join(marker).exists()) {
+            (true, true) => report.same(format!("{what}: {marker}")),
+            (false, false) => {}
+            (true, false) => {
+                report.differ(format!("{what}: {marker} is only in the expected build"))
+            }
+            (false, true) => report.differ(format!("{what}: {marker} is only in the actual build")),
+        }
+    }
+    type Summary = fn(&Path) -> Result<String>;
+    let kinds: [(&str, Summary); 4] = [
+        (".eif", |p| Ok(eif_summary(p)?.to_string())),
+        ("pcr-predictions.json", |p| {
+            let body = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+            let value: serde_json::Value = serde_json::from_slice(&body)
+                .with_context(|| format!("parsing {}", p.display()))?;
+            Ok(value.to_string())
+        }),
+        ("-migrations.tar", |p| Ok(archive_members(p)?.join("\n"))),
+        ("-kmod-kit.tar.xz", |p| Ok(archive_members(p)?.join("\n"))),
+    ];
+    for (suffix, summary) in kinds {
+        let (ef, af) = (files_ending(e, suffix)?, files_ending(a, suffix)?);
+        let (en, an): (BTreeSet<&String>, BTreeSet<&String>) =
+            (ef.keys().collect(), af.keys().collect());
+        for only in en.difference(&an) {
+            report.differ(format!("{what}/{only}: only in the expected build"));
+        }
+        for only in an.difference(&en) {
+            report.differ(format!("{what}/{only}: only in the actual build"));
+        }
+        for name in en.intersection(&an) {
+            if summary(&ef[*name])? == summary(&af[*name])? {
+                report.same(format!("{what}/{name}"));
+            } else {
+                report.differ(format!("{what}/{name}: contents differ"));
+            }
         }
     }
     Ok(())
@@ -558,6 +693,41 @@ mod test {
         assert!(files[1].starts_with("d 40"), "{files:?}");
     }
 
+    /// EIFs are compared by their sections' contents, not only their sizes, and not by the
+    /// version of the tool that built them.
+    #[test]
+    fn eif_summaries_hash_the_sections() {
+        let dir = tempfile::tempdir().unwrap();
+        let eif = |kernel: &[u8], tool: &str| {
+            let name = format!("{}-{tool}", String::from_utf8_lossy(kernel));
+            let (kernel_path, out) = (
+                dir.path().join(&name),
+                dir.path().join(format!("{name}.eif")),
+            );
+            std::fs::write(&kernel_path, kernel).unwrap();
+            eif_builder::build_eif(
+                &kernel_path,
+                "console=ttyS0",
+                &out,
+                512 << 20,
+                2,
+                eif_builder::DEFAULT_PCIE_FLAGS,
+                eif_builder::TargetArch::X86_64,
+                &eif_builder::MetadataFields {
+                    build_tool_version: tool,
+                    kernel_version: "6.1",
+                    image_version: "",
+                    build_time: "",
+                },
+            )
+            .unwrap();
+            eif_summary(&out).unwrap()
+        };
+        let a = eif(b"KERNEL_A", "twoliter-0.1");
+        assert_eq!(a, eif(b"KERNEL_A", "pint-0.1"));
+        assert_ne!(a, eif(b"KERNEL_B", "twoliter-0.1"));
+    }
+
     #[test]
     fn empty_builds_are_equal() {
         let (e, a) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -594,6 +764,41 @@ mod test {
             oci_difference(&m(&["a"]), &m(&["c"])).as_deref(),
             Some("different layer digests")
         );
+    }
+
+    #[test]
+    fn variant_archives_and_markers_are_compared() {
+        let (e, a) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let archive = |dir: &Path, body: &[u8]| {
+            let path = dir.join("bottlerocket-v-x86_64-1.0.0-abc-migrations.tar");
+            let mut builder = tar::Builder::new(std::fs::File::create(&path).unwrap());
+            let mut header = tar::Header::new_gnu();
+            header.set_size(body.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, "migrate_v1", body)
+                .unwrap();
+            builder.finish().unwrap();
+            // The unversioned link the script adds is not compared on its own.
+            let link = dir.join("bottlerocket-v-x86_64-migrations.tar");
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(&path, link).unwrap();
+        };
+        archive(e.path(), b"one");
+        archive(a.path(), b"one");
+        std::fs::write(e.path().join(".no-kmod-kit"), "").unwrap();
+        std::fs::write(a.path().join(".no-kmod-kit"), "").unwrap();
+        let mut report = Report::default();
+        diff_variant_files(&mut report, "v", e.path(), a.path()).unwrap();
+        assert!(report.differences.is_empty(), "{report:?}");
+        assert_eq!(report.compared.len(), 2, "{report:?}");
+
+        archive(a.path(), b"two");
+        std::fs::remove_file(a.path().join(".no-kmod-kit")).unwrap();
+        let mut report = Report::default();
+        diff_variant_files(&mut report, "v", e.path(), a.path()).unwrap();
+        assert_eq!(report.differences.len(), 2, "{report:?}");
     }
 
     #[test]

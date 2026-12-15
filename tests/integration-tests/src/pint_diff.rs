@@ -1,7 +1,9 @@
 //! Differential builds (docs/pint/11 §3): each test project is built by twoliter and by
 //! `pint build --legacy-layout`, and `pint-diff` compares the outputs. x86_64 only for now.
 //!
-//! Run with `cargo test -p integration-tests -- --ignored pint_diff`.
+//! Run with `cargo test -p integration-tests -- --ignored pint_diff`. Variants with Secure Boot
+//! need a signing profile, which `PINT_DIFF_SBKEYS_PROFILE` names: a directory written by
+//! `sbkeys/generate-local-sbkeys`, shared by both builds.
 
 use crate::twoliter_build::copy_project_to_temp_dir;
 use crate::twoliter_update::{LocalKit, TWOLITER_OVERRIDE};
@@ -42,6 +44,7 @@ fn tools(env: Vec<(String, String)>) -> Tools {
         pint: PINT_PATH.into(),
         arch: ARCH.into(),
         env,
+        sbkeys_profile: std::env::var_os("PINT_DIFF_SBKEYS_PROFILE").map(Into::into),
     }
 }
 
@@ -80,5 +83,30 @@ fn pint_diff_external_kit() {
             ("SSL_CERT_FILE".into(), cert),
         ]),
         &[target(Kind::Kit, "extra-1-kit")],
+    );
+}
+
+#[test]
+#[ignore]
+fn pint_diff_guest_images_kit() {
+    let repo = copy_project_to_temp_dir(test_projects_dir().join("guest-images-kit"));
+    assert_same(
+        repo.path(),
+        &tools(Vec::new()),
+        &[
+            target(Kind::Variant, "inner-variant"),
+            target(Kind::Variant, "wrapper-variant"),
+        ],
+    );
+}
+
+#[test]
+#[ignore]
+fn pint_diff_local_kit_repack() {
+    let repo = copy_project_to_temp_dir(test_projects_dir().join("local-kit"));
+    assert_same(
+        repo.path(),
+        &tools(Vec::new()),
+        &[target(Kind::Repack, "hello-ootb")],
     );
 }

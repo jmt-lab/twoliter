@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 anyhow.workspace = true
 clap = { workspace = true, features = ["derive"] }
+eif-builder = { version = "0.1", path = "../../tools/eif-builder" }
 flate2.workspace = true
 pint = { version = "0.1", path = "../../pint" }
 regex.workspace = true

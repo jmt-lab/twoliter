@@ -77,8 +77,9 @@ pint-guard:
 	@echo "pint-guard: ok"
 
 # Builds an external checkout with twoliter and with `pint build --legacy-layout`, in copies, and
-# compares the outputs (docs/pint/11 §3). TARGET is one or more `package:<name>`, `kit:<name>`, or
-# `variant:<name>`; the default is every kit.
+# compares the outputs (docs/pint/11 §3). TARGET is one or more `package:<name>`, `kit:<name>`,
+# `variant:<name>`, or `repack:<variant>`; the default is every kit. SBKEYS_PROFILE is a signing
+# profile directory that both builds sign with.
 #   make pint-diff REPO=../bottlerocket-core-kit [TARGET=kit:bottlerocket-core-kit] [ARCH=x86_64]
 .PHONY: pint-diff
 pint-diff:
@@ -91,7 +92,23 @@ pint-diff:
 		--repo "$(abspath $(REPO))" \
 		--twoliter "$(TOP)/target/release/twoliter" \
 		--pint "$(TOP)/target/release/pint" \
+		$(if $(SBKEYS_PROFILE),--sbkeys-profile "$(abspath $(SBKEYS_PROFILE))") \
 		$(foreach t,$(TARGET),--target $(t))
+
+# The representative bottlerocket variant set of the phase 3 exit (docs/pint/12): one aws-k8s,
+# metal, vmware, EIF, and UKI variant. REPO is a bottlerocket checkout; SBKEYS_PROFILE is
+# required, since these variants sign with Secure Boot. Set PINT_DIFF_NIGHTLY_VARIANTS to the
+# checkout's own names when they differ.
+#   make pint-diff-nightly REPO=../bottlerocket SBKEYS_PROFILE=../sbkeys/local ARCH=aarch64
+PINT_DIFF_NIGHTLY_VARIANTS ?= aws-k8s-1.33 metal-k8s-1.33 vmware-k8s-1.33 aws-nitro-enclaves-eif metal-dev-uki
+.PHONY: pint-diff-nightly
+pint-diff-nightly:
+	@if [ -z "$(REPO)" ] || [ -z "$(SBKEYS_PROFILE)" ]; then \
+		echo "usage: make pint-diff-nightly REPO=<bottlerocket checkout> SBKEYS_PROFILE=<dir> [ARCH=<arch>]" >&2; \
+		exit 2; \
+	fi
+	$(MAKE) pint-diff REPO="$(REPO)" SBKEYS_PROFILE="$(SBKEYS_PROFILE)" ARCH="$(ARCH)" \
+		TARGET="$(foreach v,$(PINT_DIFF_NIGHTLY_VARIANTS),variant:$(v))"
 
 .PHONY: check
 check: fmt clippy deny pint-guard attributions test integ
