@@ -270,6 +270,64 @@ fn archive_transforms_cover_their_scripts() {
     }
 }
 
+/// `Variant::rpm_macros` for the full variant writes what `rpm-macros-and-bconds` does.
+#[test]
+fn variant_macros_match_rpm_macros_and_bconds() {
+    use buildsys::manifest::ImageFormat;
+    let base: crate::lower::wire::VariantConfig =
+        serde_json::from_value(configs("variant-repo").remove(0)).unwrap();
+    type Sample<'a> = (&'a str, &'a [(ImageFeature, bool)], Option<ImageFormat>);
+    let samples: [Sample; 4] = [
+        ("aws-dev", &[], None),
+        (
+            "aws-k8s-1.31-nvidia",
+            &[
+                (ImageFeature::UefiSecureBoot, true),
+                (ImageFeature::Fips, true),
+                (ImageFeature::InPlaceUpdates, true),
+                (ImageFeature::NvidiaDualBranch, true),
+            ],
+            None,
+        ),
+        (
+            "metal-k8s-1.31",
+            &[(ImageFeature::ExternalKmodDevelopment, true)],
+            Some(ImageFormat::Uki),
+        ),
+        (
+            "vmware-k8s-1.31",
+            &[(ImageFeature::StandaloneImage, true)],
+            Some(ImageFormat::Vmdk),
+        ),
+    ];
+    for (name, features, format) in samples {
+        let mut cfg = base.clone();
+        cfg.variant.name = name.into();
+        cfg.variant.manifest.image_features = Some(features.iter().copied().collect());
+        cfg.variant.manifest.image_format = format;
+        let vars = variant::repo::vars(&cfg, ARCH, &build_id()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("rpm-macros-and-bconds");
+        std::fs::write(&script, build_scripts::RPM_MACROS_AND_BCONDS.body).unwrap();
+        let out = std::process::Command::new("bash")
+            .arg(&script)
+            .current_dir(dir.path())
+            .env_clear()
+            .envs(&vars)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let read = |f: &str| std::fs::read_to_string(dir.path().join(f)).unwrap();
+        let (macros, bconds) = cfg.variant.rpm_macros(None).unwrap();
+        assert_eq!(macros, read("generated.rpmmacros"), "{name}");
+        assert_eq!(bconds, read("generated.bconds"), "{name}");
+    }
+}
+
 #[test]
 fn repack_transform_covers_its_scripts() {
     for cfg in configs("variant-repack") {

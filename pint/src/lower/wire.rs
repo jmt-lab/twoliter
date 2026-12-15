@@ -30,7 +30,8 @@ pub struct RpmConfig {
     pub project: ProjectInfo,
     pub package: Package,
     /// Set for a variant-sensitive instance.
-    pub sensitivity_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant_scope: Option<VariantScope>,
     /// Every package the build requires, transitively.
     pub depends: Vec<Named>,
     /// Every local kit the build requires, transitively.
@@ -41,6 +42,18 @@ pub struct RpmConfig {
     /// The `bundle-modules` transforms of the package's external files.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bundles: Vec<String>,
+}
+
+/// What a variant-sensitive instance builds for: its key, and the variant's RPM macros and
+/// bconds for the package's sensitivity ([`crate::model::Variant::rpm_macros`]).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub struct VariantScope {
+    pub key: String,
+    /// Appended to the builder's `.rpmmacros`.
+    pub macros: String,
+    /// Prepended to the spec, as `build-metadata-rpm` does with `generated.bconds`.
+    pub bconds: String,
 }
 
 /// The `bundle-modules` transform. Source scope: `file` (the external file).

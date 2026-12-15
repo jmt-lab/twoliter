@@ -430,6 +430,91 @@ impl Variant {
             .collect()
     }
 
+    /// The RPM macros and bconds that describe the variant to a package build: for
+    /// `Some(dimension)`, only that dimension's `%_cross_variant_<dim>` macro and
+    /// `%bcond_without <value>_<dim>`; for `None`, everything `rpm-macros-and-bconds` writes,
+    /// image-feature bconds included. Returns `(macros, bconds)`.
+    pub fn rpm_macros(
+        &self,
+        dimension: Option<SensitivityType>,
+    ) -> Result<(String, String), bottlerocket_variant::error::Error> {
+        let parsed = bottlerocket_variant::Variant::new(&self.name)?
+            .with_overrides(&self.attribute_overrides())?;
+        let flavor = parsed.variant_flavor();
+        let bcond = |value: &str, dim: &str| {
+            format!(
+                "%bcond_without {}_{dim}\n",
+                value.to_lowercase().replace('-', "_")
+            )
+        };
+        let dims = [
+            (
+                SensitivityType::Platform,
+                "platform",
+                parsed.platform(),
+                parsed.platform(),
+            ),
+            (
+                SensitivityType::Runtime,
+                "runtime",
+                parsed.runtime(),
+                parsed.runtime(),
+            ),
+            (
+                SensitivityType::Family,
+                "family",
+                parsed.family(),
+                parsed.family(),
+            ),
+            (
+                SensitivityType::Flavor,
+                "flavor",
+                flavor.unwrap_or("none"),
+                flavor.unwrap_or("no"),
+            ),
+        ];
+        let mut macros = String::new();
+        let mut bconds = String::new();
+        if dimension.is_none() {
+            macros.push_str(&format!("%_cross_variant {}\n", self.name));
+        }
+        for (dim, name, macro_value, bcond_value) in dims {
+            if dimension.is_none_or(|d| d == dim) {
+                macros.push_str(&format!("%_cross_variant_{name} {macro_value}\n"));
+                bconds.push_str(&bcond(bcond_value, name));
+            }
+        }
+        if dimension.is_none() {
+            macros.push_str("%_topdir /home/builder/rpmbuild\n");
+            let features = self.manifest.resolved_image_features();
+            // In the order `rpm-macros-and-bconds` writes them.
+            for feature in [
+                ImageFeature::Fips,
+                ImageFeature::NvidiaDualBranch,
+                ImageFeature::UefiSecureBoot,
+                ImageFeature::XfsDataPartition,
+                ImageFeature::ErofsRootPartition,
+                ImageFeature::InPlaceUpdates,
+                ImageFeature::HostContainers,
+                ImageFeature::ExternalKmodDevelopment,
+                ImageFeature::EncryptedStorage,
+                ImageFeature::EphemeralEncryptionKeys,
+                ImageFeature::StandaloneImage,
+            ] {
+                if features.contains(&feature) {
+                    bconds.push_str(&format!(
+                        "%bcond_without {}\n",
+                        feature.to_string().to_lowercase()
+                    ));
+                }
+            }
+            if self.manifest.image_format == Some(buildsys::manifest::ImageFormat::Uki) {
+                bconds.push_str("%bcond_without uki_image\n");
+            }
+        }
+        Ok((macros, bconds))
+    }
+
     /// The `platform`/`runtime`/`family`/`version`/`flavor` overrides from the manifest.
     pub fn attribute_overrides(&self) -> bottlerocket_variant::VariantOverrides {
         bottlerocket_variant::VariantOverrides {

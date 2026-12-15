@@ -153,12 +153,29 @@ impl RpmTransform {
             .await?;
         for step in steps(&self.cfg, &home) {
             run_step(log, &id, env, &self.addr, &home, &step, &vars).await?;
+            if step.script == RPMBUILD_PREPARE && self.cfg.variant_scope.is_some() {
+                snafu::ensure!(
+                    env.execute(log, &id, Path::new(BUILDER), VARIANT_MACROS_SETUP)
+                        .await?,
+                    super::StageSnafu {
+                        addr: self.addr.clone(),
+                        command: VARIANT_MACROS_SETUP,
+                    }
+                );
+            }
         }
         save_dir(ctx, env, &id, Path::new(OUTPUT), self.arch, None).await
     }
 }
 
 const OUTPUT: &str = "output";
+
+/// The variant macros of a variant-sensitive instance, staged in the builder's home. Hidden, so
+/// `rpmbuild-prepare` does not move it into `SOURCES/`.
+const VARIANT_MACROS: &str = ".variant.rpmmacros";
+
+/// Run after `rpmbuild-prepare` writes `.rpmmacros`, so the variant's macros come last.
+const VARIANT_MACROS_SETUP: &str = "cat .variant.rpmmacros >> .rpmmacros";
 
 /// The builder's home in the SDK, where the spec and the rpmbuild tree are built.
 const BUILDER: &str = "/home/builder";
@@ -260,6 +277,9 @@ impl TransformImpl for RpmTransform {
             .bytes("build-host", BUILD_HOST)
             .bytes("build-id", &self.build_id.0)
             .bytes("build-id-timestamp", &self.build_id.1);
+        if self.cfg.variant_scope.is_some() {
+            id.bytes("variant-setup", VARIANT_MACROS_SETUP);
+        }
         let identities: Vec<String> = self.secrets()?.iter().map(|s| s.identity()).collect();
         id.secrets(&identities);
         for dep in transform_ids(ctx, &self.addr, &self.all_depends()).await? {
@@ -300,6 +320,21 @@ impl TransformImpl for RpmTransform {
         }
         for (_, dir) in DIRS {
             env.create_dir(Path::new(dir)).await?;
+        }
+        // The bconds start the spec, which `rpmbuild-prepare` appends the package's spec to.
+        if let Some(scope) = &self.cfg.variant_scope {
+            env.write_bytes(
+                &Path::new(STAGED).join(VARIANT_MACROS),
+                scope.macros.as_bytes(),
+            )
+            .await?;
+            env.write_bytes(
+                &rpmbuild
+                    .join("SPECS")
+                    .join(format!("{}.spec", self.cfg.package.rpm_name)),
+                scope.bconds.as_bytes(),
+            )
+            .await?;
         }
 
         for s in &self.package {

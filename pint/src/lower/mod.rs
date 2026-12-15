@@ -201,6 +201,31 @@ fn instance_key(
     Ok(Some(parts.join("+")))
 }
 
+/// The dependencies a package instance builds against, and the variant it builds for.
+type Instance = (Vec<Named>, Option<wire::VariantScope>);
+
+/// The variant macros of the instance `key` of `pkg` that `variant` installs. Only the
+/// package's own sensitivity selects macros; the keys of its dependencies only select inputs.
+fn variant_scope(
+    pkg: &crate::model::Package,
+    variant: &crate::model::Variant,
+    key: &str,
+) -> Result<wire::VariantScope> {
+    use buildsys::manifest::VariantSensitivity;
+    let dimension = match &pkg.variant_sensitive {
+        Some(VariantSensitivity::Specific(dim)) => Some(*dim),
+        _ => None,
+    };
+    let (macros, bconds) = variant.rpm_macros(dimension).context(SensitivitySnafu {
+        variant: &variant.name,
+    })?;
+    Ok(wire::VariantScope {
+        key: key.to_string(),
+        macros,
+        bconds,
+    })
+}
+
 pub fn variant_addr(name: &str) -> String {
     format!("//variants/{name}")
 }
@@ -307,8 +332,8 @@ pub fn to_edo_with(model: &ProjectModel, options: &Options) -> Result<Schema> {
     lowering.environments()?;
     lowering.sources_tree()?;
     for (name, keys) in lowering.package_instances()? {
-        for (key, depends) in keys {
-            lowering.package(&name, key.as_deref(), depends)?;
+        for (key, (depends, scope)) in keys {
+            lowering.package(&name, key.as_deref(), depends, scope)?;
         }
     }
     for kit in model.kits.values() {
@@ -662,15 +687,15 @@ impl Lowering<'_> {
     /// use, plus one per distinct [instance key](Self::instance_key) among the variants that
     /// install the package.
     #[allow(clippy::type_complexity)]
-    fn package_instances(&self) -> Result<BTreeMap<String, BTreeMap<Option<String>, Vec<Named>>>> {
+    fn package_instances(&self) -> Result<BTreeMap<String, BTreeMap<Option<String>, Instance>>> {
         let model = self.model;
-        let mut instances: BTreeMap<String, BTreeMap<Option<String>, Vec<Named>>> = BTreeMap::new();
+        let mut instances: BTreeMap<String, BTreeMap<Option<String>, Instance>> = BTreeMap::new();
         for (name, pkg) in &model.packages {
             let depends = self.package_refs(model.package_closure(&pkg.depends), None)?;
             instances
                 .entry(name.clone())
                 .or_default()
-                .insert(None, depends);
+                .insert(None, (depends, None));
         }
         // The variant each keyed instance was first derived from, to report conflicts.
         let mut origin: BTreeMap<String, &str> = BTreeMap::new();
@@ -684,10 +709,12 @@ impl Lowering<'_> {
                 };
                 let depends =
                     self.package_refs(model.package_closure(&pkg.depends), Some(variant))?;
+                let scope = variant_scope(pkg, variant, &key)?;
+                let instance = (depends, Some(scope));
                 let at = package_addr(&name, Some(&key));
                 let keys = instances.entry(name).or_default();
                 match keys.get(&Some(key.clone())) {
-                    Some(existing) if *existing != depends => {
+                    Some(existing) if *existing != instance => {
                         let first = origin[&at];
                         return InstanceConflictSnafu {
                             addr: at,
@@ -699,7 +726,7 @@ impl Lowering<'_> {
                     Some(_) => {}
                     None => {
                         origin.insert(at, &variant.name);
-                        keys.insert(Some(key), depends);
+                        keys.insert(Some(key), instance);
                     }
                 }
             }
@@ -755,7 +782,13 @@ impl Lowering<'_> {
             .collect()
     }
 
-    fn package(&mut self, name: &str, key: Option<&str>, depends: Vec<Named>) -> Result<()> {
+    fn package(
+        &mut self,
+        name: &str,
+        key: Option<&str>,
+        depends: Vec<Named>,
+        variant_scope: Option<wire::VariantScope>,
+    ) -> Result<()> {
         let model = self.model;
         let pkg = &model.packages[name];
         let at = package_addr(name, key);
@@ -802,7 +835,7 @@ impl Lowering<'_> {
         let rpm = RpmConfig {
             project: self.project(),
             package: pkg.clone(),
-            sensitivity_key: key.map(str::to_string),
+            variant_scope,
             depends,
             local_kits: self.local_kits(model.package_kits(pkg)),
             external_kits,
@@ -1144,6 +1177,20 @@ mod test {
         // The non-sensitive dependent builds against the shared build, which exists.
         let a = &schema.transforms()[&Addr::parse("//packages/a").unwrap()];
         assert_eq!(a.config["depends"][0]["addr"], "//packages/s");
+        // Each keyed instance gets its platform's macro and bcond; the shared build none.
+        let scope = |at: &str| -> Option<wire::VariantScope> {
+            let rpm: RpmConfig = schema.transforms()[&Addr::parse(at).unwrap()]
+                .get()
+                .unwrap();
+            rpm.variant_scope
+        };
+        assert_eq!(scope("//packages/s"), None);
+        let aws = scope("//packages/s@aws").unwrap();
+        assert_eq!(aws.key, "aws");
+        assert_eq!(aws.macros, "%_cross_variant_platform aws\n");
+        assert_eq!(aws.bconds, "%bcond_without aws_platform\n");
+        let metal = scope("//packages/s@metal").unwrap();
+        assert_eq!(metal.bconds, "%bcond_without metal_platform\n");
     }
 
     fn sensitive(
