@@ -266,8 +266,7 @@ impl KitArchive {
             .safe_open(id)
             .await
             .map_err(|e| fail(format!("is not built ({e}); run `pint build` first")))?;
-        let mut blobs = Vec::new();
-        let (mut layers, mut diff_ids) = (Vec::new(), Vec::new());
+        let mut bodies = Vec::new();
         for layer in artifact.layers() {
             let mut reader = storage
                 .safe_read(layer)
@@ -280,8 +279,30 @@ impl KitArchive {
             tokio::io::AsyncReadExt::read_to_end(&mut reader, &mut body)
                 .await
                 .map_err(|e| fail(e.to_string()))?;
+            bodies.push(body);
+        }
+        Ok(Self::from_layers(
+            bodies,
+            artifact.config().metadata().clone(),
+            arch,
+            timestamp,
+        ))
+    }
+
+    /// The archive of a kit image with the uncompressed `layers` and `metadata`. The kit
+    /// transform stores the layers in `rpm2kit`'s order (bash's associative-array order), so
+    /// they are kept as they are.
+    fn from_layers(
+        layers: Vec<Vec<u8>>,
+        mut metadata: serde_json::Value,
+        arch: SupportedArch,
+        timestamp: i64,
+    ) -> Self {
+        let mut blobs = Vec::new();
+        let (mut descriptors, mut diff_ids) = (Vec::new(), Vec::new());
+        for body in layers {
             let digest = sha256_hex(&body);
-            layers.push(format!(
+            descriptors.push(format!(
                 r#"{{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"sha256:{digest}","size":{}}}"#,
                 body.len()
             ));
@@ -291,7 +312,6 @@ impl KitArchive {
 
         // `rpm2kit`'s label: the metadata without the package list, keys sorted, base64 of
         // the compact JSON with a trailing newline.
-        let mut metadata = artifact.config().metadata().clone();
         if let Some(map) = metadata.as_object_mut() {
             map.remove("packages");
         }
@@ -312,7 +332,7 @@ impl KitArchive {
         let manifest = format!(
             r#"{{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:{config_digest}","size":{}}},"layers":[{}]}}"#,
             config.len(),
-            layers.join(","),
+            descriptors.join(","),
         ) + "\n";
         let manifest_digest = sha256_hex(manifest.as_bytes());
         let index = format!(
@@ -321,7 +341,7 @@ impl KitArchive {
         ) + "\n";
         blobs.push((config_digest, config.into_bytes()));
         blobs.push((manifest_digest, manifest.into_bytes()));
-        Ok(Self { blobs, index })
+        Self { blobs, index }
     }
 
     /// Writes the archive to `path`, replacing it whole.
@@ -817,6 +837,47 @@ mod test {
                 "blobs/sha256/ab"
             ]
         );
+    }
+
+    /// The kit transform stores the layers in `rpm2kit`'s order; the archive keeps it, even for
+    /// digests in one bash hash bucket, whose order a second pass would reverse.
+    #[test]
+    fn kit_archives_keep_the_stored_layer_order() {
+        use crate::transform::kit::bash_assoc_order;
+        let layer = |i: u32| format!("layer {i}").into_bytes();
+        let same_bucket = |a: &str, b: &str| {
+            bash_assoc_order([a, b]) == [b, a] && bash_assoc_order([b, a]) == [a, b]
+        };
+        let (first, second) = (1..)
+            .find_map(|j| {
+                let dj = sha256_hex(&layer(j));
+                (0..j).find_map(|i| same_bucket(&sha256_hex(&layer(i)), &dj).then_some((i, j)))
+            })
+            .unwrap();
+        // As `rpm2kit` lists them: the later key heads the bucket.
+        let stored = vec![layer(second), layer(first)];
+        let digests: Vec<String> = stored.iter().map(|l| sha256_hex(l)).collect();
+        let archive = KitArchive::from_layers(
+            stored,
+            serde_json::json!({}),
+            SupportedArch::X86_64,
+            1_700_000_000,
+        );
+        let manifest = archive
+            .blobs
+            .iter()
+            .find_map(|(_, body)| {
+                let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+                value.get("layers").cloned()
+            })
+            .unwrap();
+        let listed: Vec<&str> = manifest
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["digest"].as_str().unwrap().trim_start_matches("sha256:"))
+            .collect();
+        assert_eq!(listed, digests);
     }
 
     #[test]

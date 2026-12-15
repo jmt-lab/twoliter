@@ -190,9 +190,44 @@ impl KitTransform {
         }
         let layer = self.layer(log, ctx, env, &id, "repodata").await?;
         artifact.layers_mut().push(layer);
+        // In `rpm2kit`'s order, so the image has its manifest.
+        let layers = std::mem::take(artifact.layers_mut());
+        let digests: Vec<String> = layers
+            .iter()
+            .map(|l| hex::encode(l.digest().hash()))
+            .collect();
+        for digest in bash_assoc_order(digests.iter().map(String::as_str)) {
+            if let Some(i) = digests.iter().position(|d| d == digest) {
+                artifact.layers_mut().push(layers[i].clone());
+            }
+        }
         ctx.storage().safe_save(&artifact).await?;
         Ok(artifact)
     }
+}
+
+/// `keys` in the order bash lists the keys of an associative array they were assigned to in
+/// order, `${!array[@]}`. `rpm2kit` collects its layers that way, keyed by their sha256 hex, so
+/// this is the order of its manifest's layers and its config's `diff_ids`.
+///
+/// Bash keeps the array in a table of 1024 buckets (`ASSOC_HASH_BUCKETS`) indexed by the
+/// 32-bit FNV-1 hash of the key, puts each new key at the head of its bucket, and lists the
+/// buckets in order. The table grows only past 2048 keys.
+pub(crate) fn bash_assoc_order<'a>(keys: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    const BUCKETS: usize = 1024;
+    let fnv1 = |s: &str| {
+        s.bytes().fold(2_166_136_261u32, |h, b| {
+            h.wrapping_mul(16_777_619) ^ u32::from(b)
+        })
+    };
+    let mut buckets: Vec<Vec<&str>> = vec![Vec::new(); BUCKETS];
+    for key in keys {
+        let bucket = &mut buckets[fnv1(key) as usize & (BUCKETS - 1)];
+        if !bucket.contains(&key) {
+            bucket.insert(0, key);
+        }
+    }
+    buckets.into_iter().flatten().collect()
 }
 
 /// The env `build-kit` and `rpm2kit` read. `home` is the workspace.
@@ -312,5 +347,32 @@ impl TransformImpl for KitTransform {
     fn shell(&self, env: &Environment) -> TransformResult<()> {
         env.shell(Path::new("."))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    /// The order matches the bash on this host, whose associative arrays work as the SDK's do.
+    #[test]
+    fn layer_order_matches_bash() {
+        use sha2_0_11::{Digest, Sha256};
+        for count in [1, 2, 7, 40, 300] {
+            let keys: Vec<String> = (0..count)
+                .map(|i| hex::encode(Sha256::digest(format!("layer {count} {i}"))))
+                .collect();
+            let script = format!(
+                "declare -A L; for k in {}; do L[$k]=1; done; echo ${{!L[@]}}",
+                keys.join(" ")
+            );
+            let out = std::process::Command::new("bash")
+                .args(["-c", &script])
+                .output()
+                .unwrap();
+            let bash = String::from_utf8(out.stdout).unwrap();
+            let ours = bash_assoc_order(keys.iter().map(String::as_str)).join(" ");
+            assert_eq!(ours, bash.trim(), "{count} keys");
+        }
     }
 }
