@@ -255,7 +255,8 @@ rpm -iv --ignorearch --root "${ROOT_MOUNT}" "${PACKAGE_DIR}"/*.rpm
 
 # Embed any declared guest variant images into the host rootfs. Each entry has the form
 # `<guest>:<install_path>:<host_image_dir>` separated by newlines. The host image dir is
-# expressed relative to the project root, which is mounted at /bypass.
+# expressed relative to the project root, which twoliter mounts at /bypass; pint stages the
+# guest images under GUEST_IMAGES_ROOT instead.
 #
 # For the copy into the rootfs at `<install_path>` we take only the bootable image
 # artifacts (and their stable-name symlinks). Sidecar build outputs -- `application
@@ -276,7 +277,7 @@ GUEST_INVENTORY_FILES=()
 if [ -n "${GUEST_IMAGES}" ]; then
   while IFS=: read -r guest install_path host_dir; do
     [ -z "${guest}" ] && continue
-    src="/bypass/${host_dir}"
+    src="${GUEST_IMAGES_ROOT:-/bypass}/${host_dir}"
     if [ ! -d "${src}" ]; then
       echo "guest-images: source directory '${src}' for guest '${guest}' does not exist" >&2
       exit 1

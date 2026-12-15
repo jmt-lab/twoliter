@@ -85,6 +85,20 @@ pub struct VariantConfig {
     pub external_kits: Vec<KitDep>,
     /// The `variant-repo` element, which `variant-image` depends on.
     pub repo: String,
+    /// The variants whose images this one embeds, from `guest-images`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guests: Vec<Guest>,
+}
+
+/// A variant whose images another variant embeds.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub struct Guest {
+    pub name: String,
+    /// Where the host's rootfs holds the images.
+    pub install_path: PathBuf,
+    /// The guest's `variant-image` element.
+    pub addr: String,
 }
 
 /// The `lookaside` source.

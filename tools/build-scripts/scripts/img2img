@@ -517,7 +517,7 @@ if [[ -n "${GUEST_IMAGES}" ]]; then
       for eif in "${eif_files[@]}"; do
         [[ -f "${eif}" ]] || continue
         echo "img2img: resigning guest EIF ${eif#"${ROOT_MOUNT}"}"
-        /host/build/tools/eif-builder resign \
+        "${0%/*}"/eif-builder resign \
           --input "${eif}" \
           --output "${eif}.resigned" \
           "${guest_resign_args[@]}"

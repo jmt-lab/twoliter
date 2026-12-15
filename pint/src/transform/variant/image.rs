@@ -19,24 +19,30 @@ use crate::lower::wire::VariantConfig;
 use crate::tools::stage::ToolsBinary;
 use async_trait::async_trait;
 use build_scripts::{
-    BUILD_VARIANT_IMAGE, GUEST_IMAGES_HELPER, IMGHELPER, PARTYPLANNER, RPM2IMG, Script,
+    BUILD_VARIANT_IMAGE, EIF_SIGN_HELPER, GUEST_IMAGES_HELPER, IMGHELPER, PARTYPLANNER, RPM2EIF,
+    RPM2IMG, Script,
 };
-use buildsys::manifest::{ImageFormat, SupportedArch};
+use buildsys::manifest::SupportedArch;
 use edo::context::{Addr, Context, Element, FromElement, Handle, Log};
 use edo::environment::{Attachment, Environment};
 use edo::storage::{Artifact, Id};
 use edo::transform::{TransformImpl, TransformResult, TransformStatus};
-use snafu::ensure;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const SCRIPTS: &[Script] = &[
     BUILD_VARIANT_IMAGE,
+    EIF_SIGN_HELPER,
     GUEST_IMAGES_HELPER,
     IMGHELPER,
     PARTYPLANNER,
+    RPM2EIF,
     RPM2IMG,
 ];
+
+/// Where the images of guest variants are staged, relative to the workspace. Under it, each
+/// guest is at the project-relative path that buildsys names in `GUEST_IMAGES`.
+const GUESTS: &str = "guests";
 
 /// The TUF root that `imghelper` installs for updog, relative to the project root. Without one,
 /// the image gets a placeholder and cannot update; publishing (phase 4) provides the real one.
@@ -62,6 +68,7 @@ pub struct ImageTransform {
     kits: Vec<ScopedSource>,
     sdk: Vec<ScopedSource>,
     repo: Addr,
+    guests: Vec<Addr>,
     root_json: Option<Vec<u8>>,
     ovf_template: Option<Vec<u8>>,
     ca_bundle: Option<Vec<u8>>,
@@ -109,6 +116,11 @@ impl FromElement for ImageTransform {
             kits: super::super::scope_sources(element, ctx, "kits", arch).await?,
             sdk: super::super::scope_sources(element, ctx, "sdk", arch).await?,
             repo: addr(&cfg.repo)?,
+            guests: cfg
+                .guests
+                .iter()
+                .map(|g| addr(&g.addr))
+                .collect::<Result<_>>()?,
             root_json: read(root.join(ROOT_JSON))?,
             ovf_template: read(root.join(&cfg.variant.dir).join("template.ovf"))?,
             ca_bundle,
@@ -132,37 +144,24 @@ impl ImageTransform {
         )?)
     }
 
-    /// Fails for variants pint cannot build yet. Checked at build time, not when the transform
-    /// is created: edo creates every transform in the project for any command.
-    fn check_supported(&self) -> Result<()> {
-        let manifest = &self.cfg.variant.manifest;
-        ensure!(
-            manifest.image_format != Some(ImageFormat::Eif),
-            super::super::InvalidSnafu {
-                addr: self.addr.clone(),
-                message: "EIF variants are supported from phase 3",
-            }
-        );
-        ensure!(
-            manifest.guest_images.as_ref().is_none_or(|g| g.is_empty()),
-            super::super::InvalidSnafu {
-                addr: self.addr.clone(),
-                message: "guest images are supported from phase 3",
-            }
-        );
-        super::check_arch(&self.addr, &self.cfg, self.arch)
+    /// The repo, then the guests in `guest-images` order.
+    fn all_depends(&self) -> Vec<Addr> {
+        std::iter::once(&self.repo)
+            .chain(&self.guests)
+            .cloned()
+            .collect()
     }
 
     async fn run(&self, log: &Log, ctx: &Handle, env: &Environment) -> TransformResult<Artifact> {
-        self.check_supported()?;
+        super::check_arch(&self.addr, &self.cfg, self.arch)?;
         let id = self.get_unique_id(ctx).await?;
-        let vars = vars(&self.cfg, self.arch, &self.build_id).map_err(|e| {
+        let home = env.expand(Path::new("")).await?;
+        let vars = vars(&self.cfg, self.arch, &self.build_id, &home).map_err(|e| {
             super::super::Error::Invalid {
                 addr: self.addr.clone(),
                 message: e.to_string(),
             }
         })?;
-        let home = env.expand(Path::new("")).await?;
         // `imgbuild` builds on the `repobuild` container, where `fetch-variant-rpms` set the
         // RPM database path that `rpm2img` installs with.
         snafu::ensure!(
@@ -188,22 +187,63 @@ const DIRS: [(&str, &str); 4] = [
     ("external-kits-dir", "build/external-kits"),
 ];
 
-/// The env `build-variant-image`, `rpm2img`, and `imghelper` read.
+/// `<guest>:<install-path>:build/images/<arch>-<guest>/<version-full>` for each guest, one per
+/// line, as buildsys's `new_variant` formats `GUEST_IMAGES`.
+pub(crate) fn guest_images(
+    cfg: &VariantConfig,
+    arch: SupportedArch,
+    build_id: &(String, String),
+) -> String {
+    cfg.guests
+        .iter()
+        .map(|g| {
+            format!(
+                "{}:{}:{}",
+                g.name,
+                g.install_path.display(),
+                guest_dir(cfg, arch, build_id, &g.name).display()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Where buildsys leaves the images of `guest`, relative to the project root.
+fn guest_dir(
+    cfg: &VariantConfig,
+    arch: SupportedArch,
+    build_id: &(String, String),
+    guest: &str,
+) -> PathBuf {
+    Path::new("build/images")
+        .join(format!("{arch}-{guest}"))
+        .join(format!("{}-{}", cfg.project.release_version, build_id.0))
+}
+
+/// The env `build-variant-image`, `rpm2img`, `rpm2eif`, and `imghelper` read, as buildsys passes
+/// them. `home` is the workspace.
 pub(crate) fn vars(
     cfg: &VariantConfig,
     arch: SupportedArch,
     build_id: &(String, String),
+    home: &Path,
 ) -> std::result::Result<BTreeMap<String, String>, bottlerocket_variant::error::Error> {
     let mut vars = variant_vars(cfg)?;
+    let guests = guest_images(cfg, arch, build_id);
     let (build_id, timestamp) = build_id;
     vars.extend([
         ("ARCH".to_string(), arch.to_string()),
+        ("VARIANT_NAME".into(), cfg.variant.name.clone()),
         ("BUILD_ID".into(), build_id.clone()),
         ("BUILD_ID_TIMESTAMP".into(), timestamp.clone()),
         ("SOURCE_DATE_EPOCH".into(), timestamp.clone()),
         ("IMAGE_NAME".into(), "bottlerocket".into()),
         ("PRETTY_NAME".into(), "Bottlerocket OS".into()),
-        ("GUEST_IMAGES".into(), String::new()),
+        ("GUEST_IMAGES".into(), guests),
+        (
+            "GUEST_IMAGES_ROOT".into(),
+            home.join(GUESTS).display().to_string(),
+        ),
         (
             "TWOLITER_VERSION".into(),
             format!("pint-{}", env!("CARGO_PKG_VERSION")),
@@ -247,7 +287,7 @@ impl TransformImpl for ImageTransform {
             )
             .bytes("ca-bundle", self.ca_bundle.as_deref().unwrap_or_default())
             .secrets(&self.secrets()?.identities());
-        for dep in transform_ids(ctx, &self.addr, std::slice::from_ref(&self.repo)).await? {
+        for dep in transform_ids(ctx, &self.addr, &self.all_depends()).await? {
             id.id(&dep);
         }
         for s in self.sources() {
@@ -257,7 +297,7 @@ impl TransformImpl for ImageTransform {
     }
 
     async fn depends(&self) -> TransformResult<Vec<Addr>> {
-        Ok(vec![self.repo.clone()])
+        Ok(self.all_depends())
     }
 
     /// The tools are resolved, and preflighted, only when the image is built.
@@ -305,6 +345,20 @@ impl TransformImpl for ImageTransform {
         for repo in transform_ids(ctx, &self.addr, std::slice::from_ref(&self.repo)).await? {
             stage_id(ctx, env, repo, Path::new("local")).await?;
         }
+        for (guest, image) in self
+            .cfg
+            .guests
+            .iter()
+            .zip(transform_ids(ctx, &self.addr, &self.guests).await?)
+        {
+            let dir = Path::new(GUESTS).join(guest_dir(
+                &self.cfg,
+                self.arch,
+                &self.build_id,
+                &guest.name,
+            ));
+            stage_id(ctx, env, image, &dir).await?;
+        }
         stage_external_kits(
             ctx,
             env,
@@ -329,5 +383,50 @@ impl TransformImpl for ImageTransform {
     fn shell(&self, env: &Environment) -> TransformResult<()> {
         env.shell(Path::new("."))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    /// The host's config, from the reference project whose `wrapper-variant` embeds
+    /// `inner-variant`.
+    fn wrapper() -> (VariantConfig, edo::context::Element) {
+        let (_dir, root) = crate::test_util::project_copy("guest-images-kit");
+        let model = crate::load::load(&root, &Default::default()).unwrap().model;
+        let schema = crate::lower::to_edo(&model).unwrap();
+        let element =
+            schema.transforms()[&Addr::parse("//variants/wrapper-variant").unwrap()].clone();
+        (element.get().unwrap(), element)
+    }
+
+    #[test]
+    fn guests_become_dependencies_and_guest_images() {
+        let (cfg, _) = wrapper();
+        assert_eq!(cfg.guests.len(), 1);
+        assert_eq!(cfg.guests[0].addr, "//variants/inner-variant");
+        let build_id = ("0123abcd".to_string(), "1700000000".to_string());
+        let vars = vars(&cfg, SupportedArch::X86_64, &build_id, Path::new("/root")).unwrap();
+        // As buildsys's `new_variant` formats it.
+        assert_eq!(
+            vars["GUEST_IMAGES"],
+            format!(
+                "inner-variant:/usr/share/bottlerocket/guests/inner:\
+                 build/images/x86_64-inner-variant/{}-0123abcd",
+                cfg.project.release_version
+            )
+        );
+        assert_eq!(vars["GUEST_IMAGES_ROOT"], "/root/guests");
+        // `rpm2eif` requires it.
+        assert_eq!(vars["VARIANT_NAME"], "wrapper-variant");
+    }
+
+    #[test]
+    fn eif_variants_stage_the_eif_scripts() {
+        for script in [RPM2EIF, EIF_SIGN_HELPER] {
+            assert!(SCRIPTS.contains(&script), "{} is not staged", script.name);
+        }
+        assert!(!RPM2EIF.body.contains("/host/build/tools"));
     }
 }

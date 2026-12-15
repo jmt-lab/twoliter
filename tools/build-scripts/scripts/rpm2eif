@@ -598,7 +598,7 @@ if [[ -n "${EIF_PCIE_FLAGS:-}" ]]; then
     pcie_flags_args=(--pcie-flags "${EIF_PCIE_FLAGS}")
 fi
 
-/host/build/tools/eif-builder \
+"${0%/*}"/eif-builder \
     --kernel "${KERNEL_LOCAL}" \
     --cmdline "${KERNEL_CMDLINE}" \
     --output "${EIF_TMP}" \

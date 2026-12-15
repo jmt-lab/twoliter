@@ -241,7 +241,7 @@ fn variant_transforms_cover_their_scripts() {
         let cfg = serde_json::from_value(cfg).unwrap();
         check(
             "variant-image",
-            &variant::image::vars(&cfg, ARCH, &build_id()).unwrap(),
+            &variant::image::vars(&cfg, ARCH, &build_id(), Path::new(HOME)).unwrap(),
             &variant::image::steps(Path::new(HOME)),
             variant::image::SCRIPTS,
         );

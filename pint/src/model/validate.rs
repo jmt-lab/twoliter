@@ -58,6 +58,13 @@ pub enum ValidationError {
         source: Box<buildsys::manifest::Error>,
     },
 
+    #[snafu(display("variant `{variant}` embeds guest image `{guest}`: {reason}"))]
+    GuestImage {
+        variant: String,
+        guest: String,
+        reason: String,
+    },
+
     #[snafu(display("{target}: must set exactly one of `digest` or `local-path`"))]
     PinSource { target: String },
 
@@ -344,6 +351,62 @@ impl ProjectModel {
                     source: Box::new(source),
                 }
             })?;
+            self.validate_guest_images(variant)?;
+        }
+        let guests: BTreeMap<String, BTreeSet<String>> = self
+            .variants
+            .iter()
+            .map(|(name, v)| (name.clone(), v.guest_names()))
+            .collect();
+        let graph = guests.iter().map(|(k, v)| (k.as_str(), v)).collect();
+        check_acyclic("guest image", &graph)
+    }
+
+    /// The checks buildsys makes of `guest-images`, with a project variant in place of a direct
+    /// build dependency.
+    fn validate_guest_images(&self, variant: &super::Variant) -> Result<(), ValidationError> {
+        let Some(guests) = &variant.manifest.guest_images else {
+            return Ok(());
+        };
+        let fail = |guest: &str, reason: &str| {
+            GuestImageSnafu {
+                variant: &variant.name,
+                guest,
+                reason,
+            }
+            .fail()
+        };
+        if !guests.is_empty()
+            && variant.manifest.image_format == Some(buildsys::manifest::ImageFormat::Eif)
+        {
+            let first = guests.keys().next().map(String::as_str).unwrap_or_default();
+            return fail(first, "an EIF variant cannot embed guest images");
+        }
+        for (guest, path) in guests {
+            if guest == &variant.name {
+                return fail(guest, "a variant cannot embed itself");
+            }
+            if guest.is_empty() || guest.contains([':', '\n']) {
+                return fail(
+                    guest,
+                    "the name may not be empty or contain `:` or a newline",
+                );
+            }
+            if !self.variants.contains_key(guest) {
+                return fail(guest, "the project has no variant of that name");
+            }
+            let text = path.to_string_lossy();
+            if !path.is_absolute()
+                || text.contains([':', '\n'])
+                || path
+                    .components()
+                    .any(|c| c == std::path::Component::ParentDir)
+            {
+                return fail(
+                    guest,
+                    "the install path must be absolute, without `..`, `:`, or newlines",
+                );
+            }
         }
         Ok(())
     }
@@ -528,6 +591,48 @@ pub(crate) mod test {
             );
         }
         assert_eq!(err(&m), "kit dependency cycle: k1 -> k2 -> k1");
+    }
+
+    #[test]
+    fn checks_guest_images() {
+        let guest = |name: &str, guests: &str, format: &str| {
+            variant(name, &format!("{format}\n[guest-images]\n{guests}"))
+        };
+        let with = |variants: Vec<Variant>| {
+            let mut m = model();
+            for v in variants {
+                m.variants.insert(v.name.clone(), v);
+            }
+            m
+        };
+        let ok = with(vec![
+            guest("aws-dev", "metal-dev = \"/usr/share/guests/metal\"", ""),
+            variant("metal-dev", ""),
+        ]);
+        ok.validate(ValidateOptions::default()).unwrap();
+
+        let msg = err(&with(vec![guest("aws-dev", "ghost-dev = \"/g\"", "")]));
+        assert!(msg.contains("no variant of that name"), "{msg}");
+        let msg = err(&with(vec![guest("aws-dev", "aws-dev = \"/g\"", "")]));
+        assert!(msg.contains("cannot embed itself"), "{msg}");
+        let msg = err(&with(vec![
+            guest("aws-dev", "metal-dev = \"guests\"", ""),
+            variant("metal-dev", ""),
+        ]));
+        assert!(msg.contains("must be absolute"), "{msg}");
+        let msg = err(&with(vec![
+            guest("aws-dev", "metal-dev = \"/g\"", "image-format = \"eif\""),
+            variant("metal-dev", ""),
+        ]));
+        assert!(msg.contains("EIF variant"), "{msg}");
+        let msg = err(&with(vec![
+            guest("aws-dev", "metal-dev = \"/g\"", ""),
+            guest("metal-dev", "aws-dev = \"/g\"", ""),
+        ]));
+        assert_eq!(
+            msg,
+            "guest image dependency cycle: aws-dev -> metal-dev -> aws-dev"
+        );
     }
 
     #[test]

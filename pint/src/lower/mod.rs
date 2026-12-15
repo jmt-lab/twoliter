@@ -919,6 +919,17 @@ impl Lowering<'_> {
             local_kits: self.local_kits(model.kit_closure(&variant.kits)),
             external_kits,
             repo: repo_at.clone(),
+            guests: variant
+                .manifest
+                .guest_images
+                .iter()
+                .flatten()
+                .map(|(name, install_path)| wire::Guest {
+                    name: name.clone(),
+                    install_path: install_path.clone(),
+                    addr: variant_addr(name),
+                })
+                .collect(),
         };
         // KMS signing reaches AWS, as twoliter's image stages do with `--network host`.
         let signing = &self.options.signing;

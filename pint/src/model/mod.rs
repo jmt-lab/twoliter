@@ -420,6 +420,16 @@ fn closure<'r, 'e>(
 }
 
 impl Variant {
+    /// The variants whose images this one embeds (`guest-images`).
+    pub fn guest_names(&self) -> BTreeSet<VariantName> {
+        self.manifest
+            .guest_images
+            .iter()
+            .flatten()
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
     /// The `platform`/`runtime`/`family`/`version`/`flavor` overrides from the manifest.
     pub fn attribute_overrides(&self) -> bottlerocket_variant::VariantOverrides {
         bottlerocket_variant::VariantOverrides {

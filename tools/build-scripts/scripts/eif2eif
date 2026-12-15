@@ -336,7 +336,7 @@ EIF_OUT="${WORKDIR}/out.eif"
 # `describe` prints a single JSON blob to stdout with no stderr output on
 # success, so it is safe to consume directly. We also read the original
 # CMDLINE out of the same blob (see kernel-cmdline construction below).
-INPUT_EIF_JSON="$(/host/build/tools/eif-builder describe --input "${INPUT_EIF}" --compact)"
+INPUT_EIF_JSON="$("${0%/*}"/eif-builder describe --input "${INPUT_EIF}" --compact)"
 
 read_metadata_field() {
   local path="${1:?}"
@@ -382,7 +382,7 @@ KERNEL_CMDLINE="${CMDLINE_PREFIX}${DM_CREATE}${CMDLINE_SUFFIX}"
 # change makes `prepare_kernel` non-idempotent (e.g. inserting padding),
 # the -kernel sidecar this script emits and the KERNEL section embedded
 # in the new .eif will drift — audit this call site accordingly.
-/host/build/tools/eif-builder \
+"${0%/*}"/eif-builder \
   --kernel "${INPUT_KERNEL}" \
   --cmdline "${KERNEL_CMDLINE}" \
   --output "${EIF_OUT}" \
