@@ -31,7 +31,7 @@ use build_scripts::{
 };
 use buildsys::manifest::SupportedArch;
 use edo::context::{Addr, Context, Element, FromElement, Handle, Log};
-use edo::environment::Environment;
+use edo::environment::{Attachment, Environment};
 use edo::storage::{Artifact, Id};
 use edo::transform::{TransformImpl, TransformResult, TransformStatus};
 use std::collections::BTreeMap;
@@ -47,9 +47,8 @@ pub const SCRIPTS: &[Script] = &[
     RPMBUILD_PREPARE,
 ];
 
-/// Where the module-signing key would be mounted. It is absent until pint supports secrets
-/// (phase 3), so `rpmbuild-package` builds without signing, and packages that set
-/// `module-signing` fail instead (docs/pint/09, "Interim").
+/// Where the module-signing key is mounted for packages that set `module-signing`. For other
+/// packages it is absent, and `rpmbuild-package` builds without signing.
 const MODULE_SIGNING_KEY: &str = "/run/secrets/module-signing-key.pem";
 
 pub struct RpmTransform {
@@ -109,6 +108,15 @@ impl RpmTransform {
             .collect()
     }
 
+    /// The module-signing key, for packages that sign their kernel modules.
+    fn secrets(&self) -> Result<Vec<edo::environment::Secret>> {
+        Ok(if self.cfg.package.module_signing {
+            vec![crate::secrets::module_signing_key()?.secret()]
+        } else {
+            Vec::new()
+        })
+    }
+
     fn all_depends(&self) -> Vec<Addr> {
         self.depends
             .iter()
@@ -120,14 +128,6 @@ impl RpmTransform {
     }
 
     async fn run(&self, log: &Log, ctx: &Handle, env: &Environment) -> TransformResult<Artifact> {
-        snafu::ensure!(
-            !self.cfg.package.module_signing,
-            super::InvalidSnafu {
-                addr: self.addr.clone(),
-                message: "module signing requires edo secret support, which pint has from \
-                          phase 3",
-            }
-        );
         let id = self.get_unique_id(ctx).await?;
         let vars = vars(&self.cfg, self.arch, &self.build_id);
         let home = env.expand(Path::new("")).await?;
@@ -260,6 +260,8 @@ impl TransformImpl for RpmTransform {
             .bytes("build-host", BUILD_HOST)
             .bytes("build-id", &self.build_id.0)
             .bytes("build-id-timestamp", &self.build_id.1);
+        let identities: Vec<String> = self.secrets()?.iter().map(|s| s.identity()).collect();
+        id.secrets(&identities);
         for dep in transform_ids(ctx, &self.addr, &self.all_depends()).await? {
             id.id(&dep);
         }
@@ -271,6 +273,14 @@ impl TransformImpl for RpmTransform {
 
     async fn depends(&self) -> TransformResult<Vec<Addr>> {
         Ok(self.all_depends())
+    }
+
+    async fn attachments(&self, _ctx: &Handle) -> TransformResult<Vec<Attachment>> {
+        Ok(self
+            .secrets()?
+            .into_iter()
+            .map(Attachment::Secret)
+            .collect())
     }
 
     async fn needs_prepare(&self, ctx: &Handle) -> TransformResult<bool> {

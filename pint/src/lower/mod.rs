@@ -252,11 +252,33 @@ fn scopes(scopes: Vec<(&str, Vec<String>)>) -> Result<SourceMap> {
     Ok(SourceMap::Unresolved(map))
 }
 
-/// Lowers `model` into the schema edo builds from.
+/// What lowering takes from the command line rather than the model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Options {
+    /// Where image builds get their signing material.
+    pub signing: crate::secrets::SigningConfig,
+}
+
+impl Options {
+    /// The defaults for `model`, with the arguments `args` (`-a KEY=VALUE`) applied.
+    pub fn new(model: &ProjectModel, args: &std::collections::HashMap<String, String>) -> Self {
+        Self {
+            signing: crate::secrets::SigningConfig::resolve(&model.root, args),
+        }
+    }
+}
+
+/// Lowers `model` into the schema edo builds from, with the default [`Options`].
 pub fn to_edo(model: &ProjectModel) -> Result<Schema> {
+    to_edo_with(model, &Options::new(model, &Default::default()))
+}
+
+/// Lowers `model` into the schema edo builds from.
+pub fn to_edo_with(model: &ProjectModel, options: &Options) -> Result<Schema> {
     let (sdk_isolated, sdk_open) = environment_addrs(model);
     let mut lowering = Lowering {
         model,
+        options,
         sdk_isolated,
         sdk_open,
         vendors: BTreeMap::new(),
@@ -414,6 +436,7 @@ fn pin_element(model: &ProjectModel, at_addr: &Addr, kind: &str, pin: &ImagePin)
 
 struct Lowering<'a> {
     model: &'a ProjectModel,
+    options: &'a Options,
     sdk_isolated: String,
     sdk_open: String,
     vendors: BTreeMap<Addr, Element>,
@@ -897,17 +920,30 @@ impl Lowering<'_> {
             external_kits,
             repo: repo_at.clone(),
         };
+        // KMS signing reaches AWS, as twoliter's image stages do with `--network host`.
+        let signing = &self.options.signing;
+        let image_env = if signing.uses_kms(crate::transform::variant::image_signing(&cfg)) {
+            &self.sdk_open
+        } else {
+            &self.sdk_isolated
+        };
         for (at, kind) in [(&repo_at, "variant-repo"), (&image_at, "variant-image")] {
             let mut cfg = config(at, &cfg)?;
+            let mut env = &self.sdk_isolated;
             if kind == "variant-image" {
                 cfg.insert(PROJECT_ROOT.to_string(), json!(model.root));
+                cfg.insert(
+                    crate::secrets::SIGNING.to_string(),
+                    serde_json::to_value(signing).context(ConfigSnafu { addr: at.as_str() })?,
+                );
+                env = image_env;
             }
             self.transforms.insert(
                 addr(at)?,
                 element(
                     at,
                     kind,
-                    Some(&self.sdk_isolated),
+                    Some(env),
                     Some(scopes(vec![
                         ("kits", external_addrs.clone()),
                         ("sdk", vec![sdk_addr(model)]),
@@ -1263,5 +1299,45 @@ mod test {
             .get()
             .unwrap();
         assert_eq!(rpm.bundles, vec![at]);
+    }
+
+    /// Image builds that sign with KMS reach AWS, so they run in the open environment, and the
+    /// signing config rides outside the wire config.
+    #[test]
+    fn kms_signing_opens_the_image_environment() {
+        let mut m = model();
+        m.variants.insert(
+            "aws-dev".into(),
+            Variant {
+                name: "aws-dev".into(),
+                dir: "variants/aws-dev".into(),
+                manifest: Default::default(),
+                local_packages: Default::default(),
+                kits: Default::default(),
+            },
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let mut options = Options::new(&m, &Default::default());
+        options.signing.sbkeys_dir = tmp.path().to_path_buf();
+        options.signing.infra_config = tmp.path().join("Infra.toml");
+        let env = |options: &Options| {
+            let schema = to_edo_with(&m, options).unwrap();
+            let image = &schema.transforms()[&Addr::parse("//variants/aws-dev").unwrap()];
+            let wire: wire::VariantConfig = image.get().unwrap();
+            assert_eq!(wire.variant.name, "aws-dev");
+            assert!(image.config.contains_key(crate::secrets::SIGNING));
+            let repo = &schema.transforms()[&Addr::parse("//variants/aws-dev/repo").unwrap()];
+            assert!(
+                repo.environment
+                    .as_ref()
+                    .unwrap()
+                    .to_string()
+                    .starts_with(SDK_ISOLATED)
+            );
+            image.environment.as_ref().unwrap().to_string()
+        };
+        assert!(env(&options).starts_with(SDK_ISOLATED));
+        std::fs::write(tmp.path().join("kms-sign.json"), "{}").unwrap();
+        assert!(env(&options).starts_with(SDK_OPEN));
     }
 }

@@ -279,7 +279,7 @@ async fn run_command(args: &Args) -> crate::Result<()> {
             println!("{}", to_json(&project.model)?);
         }
         Command::Debug(Debug::Schema { format }) => {
-            let lowered = context::schema(args, false)?;
+            let lowered = context::schema(args, false, &[])?;
             warn(&lowered.warnings);
             let schema = lowered.schema;
             match format {
@@ -335,7 +335,7 @@ async fn update_legacy(args: &Args) -> crate::Result<()> {
             path: path.clone(),
             message: format!("{e:#}"),
         })?;
-    let lowered = context::schema(args, true)?;
+    let lowered = context::schema(args, true, &[])?;
     warn(&lowered.warnings);
     Ok(())
 }

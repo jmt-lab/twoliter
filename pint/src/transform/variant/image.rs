@@ -5,8 +5,9 @@
 //!
 //! Workspace layout: `bin/` (scripts, tools, and `template.ovf`), `local/{rpms,sbom-rpms}/`
 //! (the `variant-repo` artifact), `build/external-kits/` (external kits and
-//! `external-kit-metadata.json`), `certs/` and `roles/` (read by `imghelper` from `$HOME`), and
-//! `output/` (the images).
+//! `external-kit-metadata.json`), `certs/` and `roles/` (read by `imghelper` from `$HOME`),
+//! `sbkeys/`, `eif/`, `.aws/`, and `.config/aws-kms-pkcs11/` (links to the secrets edo mounts
+//! under `/run/secrets/`, see [`crate::secrets`]), and `output/` (the images).
 
 use super::super::{
     BIN, Result, ScopedSource, Step, UniqueId, addr, build_id, cache_sources, config, needs_fetch,
@@ -64,6 +65,7 @@ pub struct ImageTransform {
     root_json: Option<Vec<u8>>,
     ovf_template: Option<Vec<u8>>,
     ca_bundle: Option<Vec<u8>>,
+    signing: crate::secrets::SigningConfig,
 }
 
 #[async_trait]
@@ -110,6 +112,7 @@ impl FromElement for ImageTransform {
             root_json: read(root.join(ROOT_JSON))?,
             ovf_template: read(root.join(&cfg.variant.dir).join("template.ovf"))?,
             ca_bundle,
+            signing: super::signing_config(element, &root, ctx.args())?,
             cfg,
         })
     }
@@ -118,6 +121,15 @@ impl FromElement for ImageTransform {
 impl ImageTransform {
     fn sources(&self) -> Vec<&ScopedSource> {
         self.kits.iter().chain(&self.sdk).collect()
+    }
+
+    /// The signing material, resolved when the image is built: edo creates every transform for
+    /// any command, and only an image build needs a complete profile.
+    fn secrets(&self) -> Result<crate::secrets::SecretSet> {
+        Ok(crate::secrets::image_secrets(
+            &self.signing,
+            super::image_signing(&self.cfg),
+        )?)
     }
 
     /// Fails for variants pint cannot build yet. Checked at build time, not when the transform
@@ -233,7 +245,8 @@ impl TransformImpl for ImageTransform {
                 "ovf-template",
                 self.ovf_template.as_deref().unwrap_or_default(),
             )
-            .bytes("ca-bundle", self.ca_bundle.as_deref().unwrap_or_default());
+            .bytes("ca-bundle", self.ca_bundle.as_deref().unwrap_or_default())
+            .secrets(&self.secrets()?.identities());
         for dep in transform_ids(ctx, &self.addr, std::slice::from_ref(&self.repo)).await? {
             id.id(&dep);
         }
@@ -249,7 +262,9 @@ impl TransformImpl for ImageTransform {
 
     /// The tools are resolved, and preflighted, only when the image is built.
     async fn attachments(&self, _ctx: &Handle) -> TransformResult<Vec<Attachment>> {
-        Ok(tools()?.attachments())
+        let mut attachments = tools()?.attachments();
+        attachments.extend(self.secrets()?.attachments());
+        Ok(attachments)
     }
 
     async fn needs_prepare(&self, ctx: &Handle) -> TransformResult<bool> {
@@ -276,9 +291,10 @@ impl TransformImpl for ImageTransform {
             env.write_bytes(Path::new("certs/ca-bundle.crt"), bundle)
                 .await?;
         }
-        // Secure Boot keys are mounted here once pint supports secrets (phase 3). `imghelper`
-        // writes a zeroed shim certificate here when Secure Boot is off.
+        // `imghelper` writes derived files next to the Secure Boot keys, and a zeroed shim
+        // certificate when Secure Boot is off, so `sbkeys/` is a directory of links.
         env.create_dir(Path::new("sbkeys")).await?;
+        super::super::stage_secret_links(log, &id, env, &self.addr, &self.secrets()?).await?;
         env.create_dir(Path::new("roles")).await?;
         let root_json = self.root_json.as_deref().unwrap_or(b"{}");
         env.write_bytes(Path::new("roles/root.json"), root_json)

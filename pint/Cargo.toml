@@ -28,6 +28,9 @@ hex.workspace = true
 object.workspace = true
 ocilot = "0.4"
 pcrsys = { version = "0.1", path = "../tools/pcrsys" }
+pubsys-config = { version = "0.1", path = "../tools/pubsys-config" }
+# The aws-lc-rs backend, which the workspace already builds; ring is not linked.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "zeroize"] }
 semver = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
@@ -35,12 +38,14 @@ sha2_0_11.workspace = true
 snafu = { version = "0.9", features = ["futures"] }
 tar.workspace = true
 tempfile.workspace = true
+time = { version = "0.3", features = ["std"] }
 tokio = { workspace = true, features = ["full"] }
 toml.workspace = true
 tracing.workspace = true
 twoliter-project = { version = "0.1", path = "../tools/twoliter-project" }
 ukisys = { version = "0.1", path = "../tools/ukisys" }
 url.workspace = true
+zeroize = "1.8"
 
 [build-dependencies]
 build-scripts = { version = "0.1", path = "../tools/build-scripts" }

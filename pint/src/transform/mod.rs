@@ -95,6 +95,9 @@ pub enum Error {
 
     #[snafu(transparent)]
     Tools { source: crate::tools::stage::Error },
+
+    #[snafu(transparent)]
+    Secrets { source: crate::secrets::Error },
 }
 
 impl From<Error> for TransformError {
@@ -281,6 +284,14 @@ impl UniqueId {
         self
     }
 
+    /// The identities of the secrets the transform declares, never their values.
+    pub fn secrets(&mut self, identities: &[String]) -> &mut Self {
+        for identity in identities {
+            self.bytes("secret", identity);
+        }
+        self
+    }
+
     pub fn bytes(&mut self, label: &str, value: impl AsRef<[u8]>) -> &mut Self {
         self.hash.update(b"\0");
         self.hash.update(label.as_bytes());
@@ -336,6 +347,35 @@ pub(crate) async fn stage_scripts(
         let command = format!("chmod {:o} {}", script.mode, script.name);
         ensure!(
             env.execute(log, id, dir, &command).await?,
+            StageSnafu {
+                addr: from.clone(),
+                command,
+            }
+        );
+    }
+    Ok(())
+}
+
+/// Stages the symlinks through which the scripts reach the secrets in `secrets`, which edo
+/// mounts outside the workspace.
+pub(crate) async fn stage_secret_links(
+    log: &Log,
+    id: &Id,
+    env: &Environment,
+    from: &Addr,
+    secrets: &crate::secrets::SecretSet,
+) -> std::result::Result<(), TransformError> {
+    for (link, target) in secrets.links() {
+        if let Some(parent) = link.parent().filter(|p| !p.as_os_str().is_empty()) {
+            env.create_dir(parent).await?;
+        }
+        let command = format!(
+            "ln -sfn {} {}",
+            edo::environment::shell_quote_path(&target),
+            edo::environment::shell_quote_path(&link)
+        );
+        ensure!(
+            env.execute(log, id, Path::new("."), &command).await?,
             StageSnafu {
                 addr: from.clone(),
                 command,

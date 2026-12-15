@@ -34,13 +34,20 @@ pub(super) struct Lowered {
 }
 
 /// Loads and validates the project, and lowers it with its `edo.toml` overlays merged on top.
-pub(super) fn schema(args: &Args, require_lock: bool) -> crate::Result<Lowered> {
+/// `extra` are the target's `-a` arguments, some of which lowering reads.
+pub(super) fn schema(
+    args: &Args,
+    require_lock: bool,
+    extra: &[(String, String)],
+) -> crate::Result<Lowered> {
     let project = load(&args.root()?, &args.load_options())?;
     project
         .model
         .validate(ValidateOptions { require_lock })
         .context(ValidationSnafu)?;
-    let mut schema = crate::lower::to_edo(&project.model).context(LowerSnafu)?;
+    let extra: std::collections::HashMap<String, String> = extra.iter().cloned().collect();
+    let options = crate::lower::Options::new(&project.model, &extra);
+    let mut schema = crate::lower::to_edo_with(&project.model, &options).context(LowerSnafu)?;
     schema.merge(&project.overlay);
     schema.propagate();
     Ok(Lowered {
@@ -70,7 +77,7 @@ pub(super) async fn create_context(
         model,
         schema,
         warnings,
-    } = schema(args, mode != LockMode::Update)?;
+    } = schema(args, mode != LockMode::Update, &extra)?;
     let storage = args
         .storage
         .clone()

@@ -26,6 +26,42 @@ fn feature_vars(cfg: &VariantConfig) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// What the variant's images are signed with.
+pub(crate) fn image_signing(cfg: &VariantConfig) -> crate::secrets::ImageSigning {
+    let manifest = &cfg.variant.manifest;
+    let uki = manifest.image_format == Some(ImageFormat::Uki);
+    crate::secrets::ImageSigning {
+        require_sbkeys: uki
+            || manifest
+                .resolved_image_features()
+                .contains(&ImageFeature::UefiSecureBoot),
+        uki,
+        // `rpm2eif` signs the EIF, and `img2img` re-signs the EIFs of guest images.
+        eif: manifest.image_format == Some(ImageFormat::Eif)
+            || manifest
+                .guest_images
+                .as_ref()
+                .is_some_and(|g| !g.is_empty()),
+    }
+}
+
+/// The signing config in the element's config, which lowering resolves, else the defaults.
+pub(crate) fn signing_config(
+    element: &edo::context::Element,
+    root: &std::path::Path,
+    args: &std::collections::HashMap<String, String>,
+) -> crate::transform::Result<crate::secrets::SigningConfig> {
+    match element.config.get(crate::secrets::SIGNING) {
+        Some(value) => serde_json::from_value(value.clone()).map_err(|source| {
+            crate::transform::Error::Serialize {
+                addr: element.addr.clone(),
+                source,
+            }
+        }),
+        None => Ok(crate::secrets::SigningConfig::resolve(root, args)),
+    }
+}
+
 fn image_format(cfg: &VariantConfig) -> &'static str {
     match cfg.variant.manifest.image_format {
         Some(ImageFormat::Eif) => "eif",
