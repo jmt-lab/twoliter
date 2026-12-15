@@ -28,6 +28,7 @@
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use futures::{StreamExt, TryStreamExt};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -297,14 +298,20 @@ impl KitImageSource {
             platform,
             image.layers().len()
         );
-        for image_layer in image.layers().iter() {
-            let reader = image_layer
-                .open(&uri, None)
-                .await
-                .context(error::OciSnafu)?;
-            let layer = mirror_layer(log, storage, source, image_layer, reader, &platform).await?;
-            artifact.layers_mut().push(layer);
-        }
+        // Several layers download at once, as ocilot's own pulls do; `buffered` keeps the
+        // manifest's layer order.
+        let downloads: Vec<_> = image
+            .layers()
+            .iter()
+            .map(|image_layer| {
+                mirror_registry_layer(log, storage, source, &uri, image_layer, &platform)
+            })
+            .collect();
+        let layers: Vec<edo::storage::Layer> = futures::stream::iter(downloads)
+            .buffered(CONCURRENT_LAYERS)
+            .try_collect()
+            .await?;
+        artifact.layers_mut().extend(layers);
 
         storage.safe_save(&artifact).await?;
         Ok(artifact)
@@ -407,6 +414,22 @@ fn kit_artifact(
         )
         .media_type(MediaType::Manifest)
         .build())
+}
+
+/// How many kit layers download at once.
+const CONCURRENT_LAYERS: usize = 8;
+
+/// Downloads `image_layer` from the registry at `uri` into an edo layer.
+async fn mirror_registry_layer(
+    log: &Log,
+    storage: &Storage,
+    source: &str,
+    uri: &Uri,
+    image_layer: &ocilot::layer::Layer,
+    platform: &Platform,
+) -> SourceResult<edo::storage::Layer> {
+    let reader = image_layer.open(uri, None).await.context(error::OciSnafu)?;
+    mirror_layer(log, storage, source, image_layer, reader, platform).await
 }
 
 /// Mirrors one content layer as an edo `Tar(compression)` layer. Copying the compressed bytes
