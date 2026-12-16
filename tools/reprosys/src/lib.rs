@@ -41,7 +41,7 @@ struct Args {
 }
 
 /// Selects an AMI and the AWS credentials to reach it.
-#[derive(ClapArgs)]
+#[derive(ClapArgs, Debug)]
 pub struct AwsArgs {
     /// AMI ID (e.g., ami-0123456789abcdef0)
     #[arg(long)]

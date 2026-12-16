@@ -597,7 +597,7 @@ fn variant_manifest(build: &Build) -> crate::Result<PathBuf> {
 }
 
 /// Decompresses the lz4 image `src` to `dest`, as the `ami` task's `lz4 -df`.
-async fn decompress(src: &Path, dest: &Path) -> publish::Result<()> {
+pub(super) async fn decompress(src: &Path, dest: &Path) -> publish::Result<()> {
     let io = |path: &Path| {
         let path = path.to_path_buf();
         move |source| Error::Io { path, source }

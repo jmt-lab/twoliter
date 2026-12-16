@@ -4662,6 +4662,8 @@ dependencies = [
  "advisory-checker",
  "anyhow",
  "async-trait",
+ "aws-sdk-ec2",
+ "aws-sdk-sts",
  "base64 0.22.1",
  "bottlerocket-variant",
  "build-scripts",

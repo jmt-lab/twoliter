@@ -3,6 +3,7 @@
 pub mod artifacts;
 mod context;
 pub mod export;
+pub mod host;
 pub mod publish;
 
 use crate::load::{LoadOptions, SchemaVersion, load};
@@ -67,6 +68,16 @@ pub enum Command {
     Debug(Debug),
     /// Publish builds: TUF repos, AMIs, SSM parameters, OVAs, and kits.
     Publish(Box<publish::Publish>),
+    /// Predict the TPM PCR values of an AMI or a variant build.
+    PredictPcrs(Box<host::PredictPcrs>),
+    /// Check that an AMI reproduces from source.
+    #[command(subcommand)]
+    Repro(Box<host::Repro>),
+    /// Run project checks.
+    #[command(subcommand)]
+    Check(Check),
+    /// Remove stale artifacts from edo storage, and optionally twoliter's build outputs.
+    Prune(host::Prune),
     /// Run a multicall tool, as if invoked through a `<name> -> pint` symlink.
     #[command(hide = true)]
     Tool(Tool),
@@ -141,6 +152,12 @@ pub struct Fetch {
 }
 
 #[derive(Subcommand, Debug)]
+pub enum Check {
+    /// Validate the security advisories against the package specs; needs `rpmspec`.
+    Advisories(host::CheckAdvisories),
+}
+
+#[derive(Subcommand, Debug)]
 pub enum Debug {
     /// Print the validated project model as JSON.
     Model,
@@ -198,7 +215,17 @@ pub enum Error {
 
     #[snafu(display("failed to export into {}: {message}", path.display()))]
     Export { path: PathBuf, message: String },
+
+    #[snafu(display("{message}"))]
+    Host { message: String },
+
+    /// `repro compare` ran, and the images differ; exit code [`EXIT_NOT_VERIFIED`].
+    #[snafu(display("the rebuilt image does not reproduce the published one"))]
+    NotVerified,
 }
+
+/// The exit code of a `repro compare` that ran but did not verify, as `reprosys compare`'s.
+pub const EXIT_NOT_VERIFIED: u8 = reprosys::EXIT_NOT_VERIFIED;
 
 /// Parses `KEY=VALUE`.
 fn parse_key_val(s: &str) -> std::result::Result<(String, String), String> {
@@ -248,6 +275,9 @@ where
     };
     match runtime.block_on(run_command(&args)) {
         Ok(()) => ExitCode::SUCCESS,
+        Err(crate::Error::Cli {
+            source: Error::NotVerified,
+        }) => ExitCode::from(EXIT_NOT_VERIFIED),
         Err(e) => {
             eprintln!("Error: {}", snafu::Report::from_error(e));
             ExitCode::FAILURE
@@ -341,6 +371,10 @@ async fn run_command(args: &Args) -> crate::Result<()> {
             }
         }
         Command::Publish(p) => publish::run(args, p).await?,
+        Command::PredictPcrs(p) => host::predict_pcrs(args, p).await?,
+        Command::Repro(r) => host::repro(args, r).await?,
+        Command::Check(Check::Advisories(c)) => host::check_advisories(args, c)?,
+        Command::Prune(p) => host::prune(args, p).await?,
         Command::Tool(_) => unreachable!("handled before the runtime starts"),
     }
     Ok(())
