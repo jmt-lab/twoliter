@@ -4,12 +4,12 @@ use aws_sdk_ec2::types::ArchitectureValues;
 #[macro_use]
 pub(crate) mod client;
 
-pub(crate) mod ami;
-pub(crate) mod promote_ssm;
-pub(crate) mod publish_ami;
-pub(crate) mod ssm;
-pub(crate) mod validate_ami;
-pub(crate) mod validate_ssm;
+pub mod ami;
+pub mod promote_ssm;
+pub mod publish_ami;
+pub mod ssm;
+pub mod validate_ami;
+pub mod validate_ssm;
 
 /// Builds a Region from the given region name.
 fn region_from_string(name: &str) -> Region {

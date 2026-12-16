@@ -1,13 +1,13 @@
 //! The repo module owns the 'repo' subcommand and controls the process of building a repository.
 
-pub(crate) mod check_expirations;
-pub(crate) mod fetch_variant;
-pub(crate) mod refresh_repo;
-pub(crate) mod validate_repo;
+pub mod check_expirations;
+pub mod fetch_variant;
+pub mod refresh_repo;
+pub mod validate_repo;
 
 mod env_key_source;
 
-use crate::{friendly_version, read_stream, Args};
+use crate::{friendly_version, read_stream};
 use aws_sdk_kms::{config::Region, Client as KmsClient};
 use clap::Parser;
 use env_key_source::EnvKeySource;
@@ -43,66 +43,66 @@ lazy_static! {
 
 /// Builds Bottlerocket repos using latest build artifacts
 #[derive(Debug, Parser)]
-pub(crate) struct RepoArgs {
+pub struct RepoArgs {
     // Metadata about the update
     #[arg(long)]
     /// Use this named repo infrastructure from Infra.toml
-    repo: String,
+    pub repo: String,
     #[arg(long)]
     /// The architecture of the repo and the update being added
-    arch: String,
+    pub arch: String,
     #[arg(long, value_parser = friendly_version)]
     /// The version of the update being added
-    version: Version,
+    pub version: Version,
     #[arg(long)]
     /// The variant of the update being added
-    variant: String,
+    pub variant: String,
 
     // The images to add in this update
     #[arg(long)]
     /// Path to the image containing the boot partition.
-    boot_image: Option<PathBuf>,
+    pub boot_image: Option<PathBuf>,
     #[arg(long)]
     /// Path to the image containing the root partition
-    root_image: PathBuf,
+    pub root_image: PathBuf,
     #[arg(long)]
     /// Path to the image containing the verity hashes
-    hash_image: PathBuf,
+    pub hash_image: PathBuf,
 
     // Optionally add other files to the repo
     #[arg(long = "link-target")]
     /// Optional paths to add as targets and symlink into repo
-    link_targets: Vec<PathBuf>,
+    pub link_targets: Vec<PathBuf>,
     #[arg(long = "copy-target")]
     /// Optional paths to add as targets and copy into repo
-    copy_targets: Vec<PathBuf>,
+    pub copy_targets: Vec<PathBuf>,
 
     // Policies that pubsys interprets to set repo parameters
     #[arg(long)]
     /// Path to file that defines when repo metadata should expire
-    repo_expiration_policy_path: PathBuf,
+    pub repo_expiration_policy_path: PathBuf,
 
     // Configuration that pubsys passes on to other tools
     #[arg(long)]
     /// Path to Release.toml
-    release_config_path: PathBuf,
+    pub release_config_path: PathBuf,
     #[arg(long)]
     /// Path to file that defines when this update will become available
-    wave_policy_path: PathBuf,
+    pub wave_policy_path: PathBuf,
     #[arg(long)]
     /// Path to root.json for this repo
-    root_role_path: PathBuf,
+    pub root_role_path: PathBuf,
     #[arg(long)]
     /// If we generated a local key, we'll find it here; used if Infra.toml has no key defined
-    default_key_path: PathBuf,
+    pub default_key_path: PathBuf,
 
     #[arg(long, value_parser = parse_datetime)]
     /// When the waves and expiration timer will start; RFC3339 date or "in X hours/days/weeks"
-    release_start_time: Option<Timestamp>,
+    pub release_start_time: Option<Timestamp>,
 
     #[arg(long)]
     /// Where to store the created repo
-    outdir: PathBuf,
+    pub outdir: PathBuf,
 }
 
 pub(crate) async fn root_bytes(path: impl AsRef<Path>) -> Result<Vec<u8>> {
@@ -453,7 +453,7 @@ async fn async_get_client(region: &str) -> KmsClient {
 }
 
 /// Common entrypoint from main()
-pub(crate) async fn run(args: &Args, repo_args: &RepoArgs) -> Result<()> {
+pub(crate) async fn run(infra_config_path: &Path, repo_args: &RepoArgs) -> Result<()> {
     let metadata_out_dir = repo_args
         .outdir
         .join(&repo_args.variant)
@@ -472,8 +472,8 @@ pub(crate) async fn run(args: &Args, repo_args: &RepoArgs) -> Result<()> {
     // Build repo   =^..^=   =^..^=   =^..^=   =^..^=
 
     // If a lock file exists, use that, otherwise use Infra.toml or default
-    let infra_config = InfraConfig::from_path_or_lock(&args.infra_config_path, true)
-        .context(error::ConfigSnafu)?;
+    let infra_config =
+        InfraConfig::from_path_or_lock(infra_config_path, true).context(error::ConfigSnafu)?;
     trace!("Using infra config: {infra_config:?}");
 
     // If the user has the requested (or "default") repo defined in their Infra.toml, use it,

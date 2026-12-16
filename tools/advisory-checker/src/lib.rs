@@ -4,8 +4,10 @@
 mod error;
 mod models;
 
+pub use error::{Error, Result};
+
 use clap::Parser;
-use error::{error::*, Result};
+use error::error::*;
 use models::{Advisory, Args, Epoch, PackageName, PackageVersionManifest, EV};
 use rpm::rpm_evr_compare;
 use snafu::{ensure, ResultExt};
@@ -37,10 +39,7 @@ where
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
-fn get_rpm_metadata(spec_path: &Path) -> Result<PackageVersionManifest> {
-    let pkg_prefix = command("rpm", ["--eval", "%{_cross_os}"])?
-        .trim()
-        .to_string();
+fn get_rpm_metadata(spec_path: &Path, pkg_prefix: &str) -> Result<PackageVersionManifest> {
     let spec_path_str = spec_path.to_string_lossy();
 
     let rpm_metadata = command(
@@ -53,7 +52,7 @@ fn get_rpm_metadata(spec_path: &Path) -> Result<PackageVersionManifest> {
         ],
     )?;
 
-    parse_rpm_metadata(pkg_prefix, rpm_metadata)
+    parse_rpm_metadata(pkg_prefix.to_string(), rpm_metadata)
 }
 
 fn parse_rpm_metadata(pkg_prefix: String, rpm_metadata: String) -> Result<PackageVersionManifest> {
@@ -89,7 +88,10 @@ fn find_spec_file(package_dir: &Path) -> Option<std::path::PathBuf> {
     })
 }
 
-fn build_all_package_metadata(packages_dir: &Path) -> Result<PackageVersionManifest> {
+fn build_all_package_metadata(
+    packages_dir: &Path,
+    os_prefix: &str,
+) -> Result<PackageVersionManifest> {
     let mut manifest = PackageVersionManifest::new();
     if !packages_dir.exists() {
         return Ok(manifest);
@@ -100,7 +102,7 @@ fn build_all_package_metadata(packages_dir: &Path) -> Result<PackageVersionManif
         if entry.path().is_dir() {
             // Inside the package directory, we extract metadata from the spec file
             if let Some(spec_path) = find_spec_file(&entry.path()) {
-                let pkg_manifest = get_rpm_metadata(&spec_path)?;
+                let pkg_manifest = get_rpm_metadata(&spec_path, os_prefix)?;
                 manifest.merge(pkg_manifest);
             }
         }
@@ -145,11 +147,19 @@ fn collect_advisories(advisories_dir: &Path) -> Result<HashMap<PackageName, Vec<
     Ok(advisories_by_product)
 }
 
-fn validate_advisories(advisories_dir: &Path, packages_dir: &Path) -> Result<()> {
+/// Checks every advisory in `advisories_dir` against the package specs in `packages_dir`.
+///
+/// `os_prefix` is the `%{_cross_os}` macro value (e.g. `bottlerocket-`), stripped from the
+/// rpmspec package names. Each spec is queried with `rpmspec`, which must be on the PATH.
+pub fn validate_advisories(
+    advisories_dir: &Path,
+    packages_dir: &Path,
+    os_prefix: &str,
+) -> Result<()> {
     // We go through all the packages in package directory and create a map with
     // package as key and Epoch:Version as value. We create a separate map from
     // the advisories with package as key and an array of advisories as value.
-    let pkg_metadata = build_all_package_metadata(packages_dir)?;
+    let pkg_metadata = build_all_package_metadata(packages_dir, os_prefix)?;
     let advisories_by_product = collect_advisories(advisories_dir)?;
 
     let mut violations = Vec::new();
@@ -204,6 +214,15 @@ fn validate_advisories(advisories_dir: &Path, packages_dir: &Path) -> Result<()>
     Ok(())
 }
 
+/// The `%{_cross_os}` macro value as `rpm --eval` gives it, the prefix `validate_advisories` strips
+/// from package names. Outside the SDK the macro is undefined and this is its literal text, which
+/// is also how `rpmspec` prints it in package names.
+pub fn cross_os() -> Result<String> {
+    Ok(command("rpm", ["--eval", "%{_cross_os}"])?
+        .trim()
+        .to_string())
+}
+
 /// Runs advisory-checker with the given command line (including the program name).
 ///
 /// Errors are printed to stderr as `Error: <report>` and give exit code 1; clap handles `--help`
@@ -225,7 +244,12 @@ fn run_args(args: &Args) -> Result<()> {
         );
         return Ok(());
     }
-    validate_advisories(&args.advisories_dir, &args.packages_dir)?;
+    let os_prefix = if args.packages_dir.exists() {
+        cross_os()?
+    } else {
+        String::new()
+    };
+    validate_advisories(&args.advisories_dir, &args.packages_dir, &os_prefix)?;
     println!(
         "Advisory validation passed for {}",
         args.advisories_dir.display()

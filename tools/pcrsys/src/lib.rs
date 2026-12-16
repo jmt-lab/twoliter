@@ -13,4 +13,4 @@ pub mod pe;
 pub mod platform;
 pub mod predict;
 
-pub use cli::run;
+pub use cli::{predict_ami, predict_disk, run};

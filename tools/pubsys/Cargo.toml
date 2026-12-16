@@ -6,6 +6,12 @@ license = "Apache-2.0 OR MIT"
 edition = "2021"
 publish = false
 
+[features]
+default = ["publish-kit"]
+# `publish-kit` pushes kits with the embedded krane; library users that push images
+# themselves (pint) leave it off so they do not link oci-cli-wrapper.
+publish-kit = ["dep:oci-cli-wrapper"]
+
 [dependencies]
 amispec.workspace = true
 async-stream.workspace = true
@@ -19,7 +25,8 @@ aws-sdk-ssm.workspace = true
 aws-sdk-sts.workspace = true
 aws-smithy-types.workspace = true
 aws-types.workspace = true
-buildsys.workspace = true
+# Only the manifest types are used: no artifact, no CLI (and so no pipesys).
+buildsys = { version = "0.1", path = "../buildsys", default-features = false }
 bytes.workspace = true
 jiff = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
@@ -33,7 +40,7 @@ lazy_static.workspace = true
 log.workspace = true
 nonzero_ext.workspace = true
 num_cpus.workspace = true
-oci-cli-wrapper.workspace = true
+oci-cli-wrapper = { workspace = true, optional = true }
 parse-datetime.workspace = true
 pubsys-config.workspace = true
 semver.workspace = true

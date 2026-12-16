@@ -1,8 +1,8 @@
 //! The check_expirations module owns the 'check-repo-expirations' subcommand and provide methods for
 //! checking the metadata expirations of a given TUF repository.
 
+use crate::repo;
 use crate::repo::{error as repo_error, repo_urls};
-use crate::{repo, Args};
 use clap::Parser;
 use jiff::Timestamp;
 use log::{error, info, trace, warn};
@@ -10,31 +10,31 @@ use parse_datetime::parse_datetime;
 use pubsys_config::InfraConfig;
 use snafu::{OptionExt, ResultExt};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tough::{ExpirationEnforcement, Repository, RepositoryLoader};
 use url::Url;
 
 /// Checks for metadata expirations for a set of TUF repositories
 #[derive(Debug, Parser)]
-pub(crate) struct CheckExpirationsArgs {
+pub struct CheckExpirationsArgs {
     #[arg(long)]
     /// Use this named repo infrastructure from Infra.toml
-    repo: String,
+    pub repo: String,
 
     #[arg(long)]
     /// The architecture of the repo being checked for expirations
-    arch: String,
+    pub arch: String,
     #[arg(long)]
     /// The variant of the repo being checked for expirations
-    variant: String,
+    pub variant: String,
 
     #[arg(long)]
     /// Path to root.json for this repo
-    root_role_path: PathBuf,
+    pub root_role_path: PathBuf,
 
     #[arg(long, value_parser = parse_datetime)]
     /// Finds metadata files expiring between now and a specified time; RFC3339 date or "in X hours/days/weeks"
-    expiration_limit: Timestamp,
+    pub expiration_limit: Timestamp,
 }
 
 /// Checks for upcoming role expirations, gathering them in a map of role to expiration datetime.
@@ -120,9 +120,12 @@ async fn check_expirations(
 }
 
 /// Common entrypoint from main()
-pub(crate) async fn run(args: &Args, check_expirations_args: &CheckExpirationsArgs) -> Result<()> {
+pub(crate) async fn run(
+    infra_config_path: &Path,
+    check_expirations_args: &CheckExpirationsArgs,
+) -> Result<()> {
     // If a lock file exists, use that, otherwise use Infra.toml
-    let infra_config = InfraConfig::from_path_or_lock(&args.infra_config_path, false)
+    let infra_config = InfraConfig::from_path_or_lock(infra_config_path, false)
         .context(repo_error::ConfigSnafu)?;
     trace!("Parsed infra config: {infra_config:?}");
     let repo_config = infra_config

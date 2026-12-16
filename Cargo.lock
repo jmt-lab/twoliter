@@ -4656,6 +4656,7 @@ checksum = "13bee6c73da26345c729282832b60b0363cf3dd9f4bfd81d8551b7a1c889a113"
 name = "pint"
 version = "0.1.0"
 dependencies = [
+ "advisory-checker",
  "anyhow",
  "async-trait",
  "base64 0.22.1",
@@ -4673,8 +4674,10 @@ dependencies = [
  "object 0.39.1",
  "ocilot",
  "pcrsys",
+ "pubsys",
  "pubsys-config",
  "rcgen",
+ "reprosys",
  "semver",
  "serde",
  "serde_json",

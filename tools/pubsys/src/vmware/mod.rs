@@ -1,2 +1,2 @@
 pub(crate) mod govc;
-pub(crate) mod upload_ova;
+pub mod upload_ova;

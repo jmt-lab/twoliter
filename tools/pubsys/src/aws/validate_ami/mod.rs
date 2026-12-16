@@ -2,56 +2,55 @@
 //! EC2 images
 
 pub(crate) mod ami;
-pub(crate) mod results;
+pub mod results;
 
 use self::ami::{ImageData, ImageDef};
 use self::results::{AmiValidationResult, AmiValidationResultStatus, AmiValidationResults};
 use crate::aws::client::build_client_config;
 use crate::aws::validate_ami::ami::describe_images;
-use crate::Args;
 use aws_sdk_ec2::{config::Region, Client as AmiClient};
 use clap::Parser;
 use log::{error, info, trace};
 use pubsys_config::InfraConfig;
 use snafu::ResultExt;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::fs;
 
 /// Validates EC2 images by calling `describe-images` on all images in the file given by
 /// `expected-amis-path` and ensuring that the returned `public`, `ena-support`,
 /// `sriov-net-support`, and `launch-permissions` fields have the expected values.
 #[derive(Debug, Parser)]
-pub(crate) struct ValidateAmiArgs {
+pub struct ValidateAmiArgs {
     /// File holding the expected amis
     #[arg(long)]
-    expected_amis_path: PathBuf,
+    pub expected_amis_path: PathBuf,
 
     /// Optional path where the validation results should be written
     #[arg(long)]
-    write_results_path: Option<PathBuf>,
+    pub write_results_path: Option<PathBuf>,
 
     #[arg(long, requires = "write_results_path")]
     /// Optional filter to only write validation results with these statuses to the above path
     /// The available statuses are: `Correct`, `Incorrect`, `Missing`.
-    write_results_filter: Option<Vec<AmiValidationResultStatus>>,
+    pub write_results_filter: Option<Vec<AmiValidationResultStatus>>,
 
     #[arg(long)]
     /// If this argument is given, print the validation results summary as a JSON object instead
     /// of a plaintext table
-    json: bool,
+    pub json: bool,
 }
 
 /// Performs EC2 image validation and returns the `AmiValidationResults` object
 pub(crate) async fn validate(
-    args: &Args,
+    infra_config_path: &Path,
     validate_ami_args: &ValidateAmiArgs,
 ) -> Result<AmiValidationResults> {
     info!("Parsing Infra.toml file");
 
     // If a lock file exists, use that, otherwise use Infra.toml
-    let infra_config = InfraConfig::from_path_or_lock(&args.infra_config_path, false)
-        .context(error::ConfigSnafu)?;
+    let infra_config =
+        InfraConfig::from_path_or_lock(infra_config_path, false).context(error::ConfigSnafu)?;
 
     trace!("Parsed infra config: {infra_config:#?}");
 
@@ -68,7 +67,7 @@ pub(crate) async fn validate(
         aws.regions
             .front()
             .ok_or(error::Error::EmptyInfraRegions {
-                path: args.infra_config_path.clone(),
+                path: infra_config_path.to_path_buf(),
             })?
             .clone(),
     );
@@ -214,8 +213,11 @@ pub(crate) async fn parse_expected_amis(
 }
 
 /// Common entrypoint from main()
-pub(crate) async fn run(args: &Args, validate_ami_args: &ValidateAmiArgs) -> Result<()> {
-    let results = validate(args, validate_ami_args).await?;
+pub(crate) async fn run(
+    infra_config_path: &Path,
+    validate_ami_args: &ValidateAmiArgs,
+) -> Result<()> {
+    let results = validate(infra_config_path, validate_ami_args).await?;
 
     if validate_ami_args.json {
         println!(

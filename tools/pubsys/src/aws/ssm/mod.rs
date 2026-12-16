@@ -11,7 +11,6 @@ use crate::aws::{
     ami::public::ami_is_public, ami::Image, client::build_client_config, parse_arch,
     region_from_string,
 };
-use crate::Args;
 use aws_config::SdkConfig;
 use aws_sdk_ec2::{types::ArchitectureValues, Client as Ec2Client};
 use aws_sdk_ssm::{config::Region, error::ProvideErrorMetadata, Client as SsmClient};
@@ -24,7 +23,7 @@ use pubsys_config::InfraConfig;
 use serde::Serialize;
 use snafu::{ensure, OptionExt, ResultExt};
 use std::iter::FromIterator;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
@@ -37,47 +36,47 @@ use std::{
         .arg("dry_run")
         .requires("ssm_parameter_output")
 ))]
-pub(crate) struct SsmArgs {
+pub struct SsmArgs {
     // This is JSON output from `pubsys ami` like `{"us-west-2": "ami-123"}`
     /// Path to the JSON file containing regional AMI IDs to modify
     #[arg(long)]
-    ami_input: PathBuf,
+    pub ami_input: PathBuf,
 
     /// The architecture of the machine image
     #[arg(long, value_parser = parse_arch)]
-    arch: ArchitectureValues,
+    pub arch: ArchitectureValues,
 
     /// The variant name for the current build
     #[arg(long)]
-    variant: String,
+    pub variant: String,
 
     /// The version of the current build
     #[arg(long)]
-    version: String,
+    pub version: String,
 
     /// Regions where you want parameters published
     #[arg(long, value_delimiter = ',')]
-    regions: Vec<String>,
+    pub regions: Vec<String>,
 
     /// File holding the parameter templates
     #[arg(long)]
-    template_path: PathBuf,
+    pub template_path: PathBuf,
 
     /// Allows overwrite of existing parameters
     #[arg(long)]
-    allow_clobber: bool,
+    pub allow_clobber: bool,
 
     /// Allows publishing non-public images to the `/aws/` namespace
     #[arg(long)]
-    allow_private_images: bool,
+    pub allow_private_images: bool,
 
     /// If set, writes the generated SSM parameters to this path
     #[arg(long)]
-    ssm_parameter_output: Option<PathBuf>,
+    pub ssm_parameter_output: Option<PathBuf>,
 
     /// Enables dry-run mode (only generates parameter manifest, does not update SSM)
     #[arg(long)]
-    dry_run: bool,
+    pub dry_run: bool,
 }
 
 /// Wrapper struct over parameter update and AWS clients needed to execute on it.
@@ -88,12 +87,12 @@ struct SsmParamUpdateOp {
 }
 
 /// Common entrypoint from main()
-pub(crate) async fn run(args: &Args, ssm_args: &SsmArgs) -> Result<()> {
+pub(crate) async fn run(infra_config_path: &Path, ssm_args: &SsmArgs) -> Result<()> {
     // Setup   =^..^=   =^..^=   =^..^=   =^..^=   =^..^=   =^..^=   =^..^=   =^..^=
 
     // If a lock file exists, use that, otherwise use Infra.toml
-    let infra_config = InfraConfig::from_path_or_lock(&args.infra_config_path, false)
-        .context(error::ConfigSnafu)?;
+    let infra_config =
+        InfraConfig::from_path_or_lock(infra_config_path, false).context(error::ConfigSnafu)?;
     trace!("Parsed infra config: {infra_config:#?}");
     let aws = infra_config.aws.unwrap_or_default();
     let ssm_prefix = aws.ssm_prefix.as_deref().unwrap_or("");

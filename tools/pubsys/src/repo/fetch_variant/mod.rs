@@ -1,13 +1,13 @@
 //! The fetch_variant module owns the 'fetch-variant' subcommand and provides methods for fetching
 //! a given variant and download its image targets.
 
+use crate::repo;
 use crate::repo::{error as repo_error, repo_urls};
-use crate::{repo, Args};
 use clap::Parser;
 use log::{debug, info, trace};
 use pubsys_config::InfraConfig;
 use snafu::{OptionExt, ResultExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tempfile::tempdir_in;
 use tough::{Prefix, Repository, RepositoryLoader, TargetName};
 use url::Url;
@@ -16,42 +16,42 @@ use buildsys::manifest::{ImageFormat, ManifestInfo, PartitionPlan};
 
 /// fetching and downdloaing the image targets of a given variant
 #[derive(Debug, Parser)]
-pub(crate) struct FetchVariantArgs {
+pub struct FetchVariantArgs {
     #[arg(long)]
     /// Use this named repo infrastructure from Infra.toml
-    repo: String,
+    pub repo: String,
 
     #[arg(long)]
     /// The architecture of the repo being validated
-    arch: String,
+    pub arch: String,
 
     #[arg(long)]
     /// The variant of the repo being validated
-    variant: String,
+    pub variant: String,
 
     #[arg(long)]
     /// The version of the repo being validated
-    version: String,
+    pub version: String,
 
     #[arg(long)]
     /// The build of the repo being validated
-    build: String,
+    pub build: String,
 
     #[arg(long)]
     /// Path to root.json for this repo
-    root_role_path: PathBuf,
+    pub root_role_path: PathBuf,
 
     #[arg(long)]
     /// Where to store the downloaded img files
-    outdir: PathBuf,
+    pub outdir: PathBuf,
 
     #[arg(long)]
     /// The variant name without extension
-    filename_prefix: String,
+    pub filename_prefix: String,
 
     #[arg(long)]
     /// The manifest of the variant
-    variant_manifest: PathBuf,
+    pub variant_manifest: PathBuf,
 }
 
 /// Download targets
@@ -174,9 +174,12 @@ async fn fetch_variant(
 }
 
 /// Common entrypoint from main()
-pub(crate) async fn run(args: &Args, fetch_variant_args: &FetchVariantArgs) -> Result<(), Error> {
+pub(crate) async fn run(
+    infra_config_path: &Path,
+    fetch_variant_args: &FetchVariantArgs,
+) -> Result<(), Error> {
     let infra_config =
-        InfraConfig::from_path(&args.infra_config_path).context(repo_error::ConfigSnafu)?;
+        InfraConfig::from_path(infra_config_path).context(repo_error::ConfigSnafu)?;
     trace!("Parsed infra config: {infra_config:?}");
     let repo_config = infra_config
         .repo

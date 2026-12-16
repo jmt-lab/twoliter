@@ -1,10 +1,10 @@
 //! The refresh_repo module owns the 'refresh-repo' subcommand and provide methods for
 //! refreshing and re-signing the metadata files of a given TUF repository.
 
+use crate::repo;
 use crate::repo::{
     error as repo_error, get_signing_key_source, repo_urls, set_expirations, set_versions,
 };
-use crate::{repo, Args};
 use clap::Parser;
 use jiff::Timestamp;
 use lazy_static::lazy_static;
@@ -24,38 +24,38 @@ lazy_static! {
 
 /// Refreshes and re-sign TUF repositories' non-root metadata files with new expiration dates
 #[derive(Debug, Parser)]
-pub(crate) struct RefreshRepoArgs {
+pub struct RefreshRepoArgs {
     #[arg(long)]
     /// Use this named repo infrastructure from Infra.toml
-    repo: String,
+    pub repo: String,
 
     #[arg(long)]
     /// The architecture of the repo being refreshed and re-signed
-    arch: String,
+    pub arch: String,
     #[arg(long)]
     /// The variant of the repo being refreshed and re-signed
-    variant: String,
+    pub variant: String,
 
     #[arg(long)]
     /// Path to root.json for this repo
-    root_role_path: PathBuf,
+    pub root_role_path: PathBuf,
 
     #[arg(long)]
     /// If we generated a local key, we'll find it here; used if Infra.toml has no key defined
-    default_key_path: PathBuf,
+    pub default_key_path: PathBuf,
 
     #[arg(long)]
     /// Path to file that defines when repo non-root metadata should expire
-    repo_expiration_policy_path: PathBuf,
+    pub repo_expiration_policy_path: PathBuf,
 
     #[arg(long)]
     /// Where to store the refresh/re-signed repository (just the metadata files)
-    outdir: PathBuf,
+    pub outdir: PathBuf,
 
     #[arg(long)]
     /// If this flag is set, repositories will succeed in loading and be refreshed even if they have
     /// expired metadata files.
-    unsafe_refresh: bool,
+    pub unsafe_refresh: bool,
 }
 
 async fn refresh_repo(
@@ -129,9 +129,12 @@ async fn refresh_repo(
 }
 
 /// Common entrypoint from main()
-pub(crate) async fn run(args: &Args, refresh_repo_args: &RefreshRepoArgs) -> Result<(), Error> {
+pub(crate) async fn run(
+    infra_config_path: &Path,
+    refresh_repo_args: &RefreshRepoArgs,
+) -> Result<(), Error> {
     // If a lock file exists, use that, otherwise use Infra.toml
-    let infra_config = InfraConfig::from_path_or_lock(&args.infra_config_path, false)
+    let infra_config = InfraConfig::from_path_or_lock(infra_config_path, false)
         .context(repo_error::ConfigSnafu)?;
     trace!("Parsed infra config: {infra_config:?}");
 

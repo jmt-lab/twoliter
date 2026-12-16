@@ -7,14 +7,13 @@ use self::results::{SsmValidationResult, SsmValidationResultStatus, SsmValidatio
 use super::ssm::ssm::get_parameters_by_prefix;
 use super::ssm::{SsmKey, SsmParameters};
 use crate::aws::client::build_client_config;
-use crate::Args;
 use aws_sdk_ssm::{config::Region, Client as SsmClient};
 use clap::Parser;
 use log::{error, info, trace};
 use pubsys_config::InfraConfig;
 use snafu::ResultExt;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::fs;
 
 /// Validates SSM parameters and AMIs
@@ -22,38 +21,38 @@ use tokio::fs;
 pub struct ValidateSsmArgs {
     /// File holding the expected parameters
     #[arg(long)]
-    expected_parameters_path: PathBuf,
+    pub expected_parameters_path: PathBuf,
 
     /// If this flag is set, check for unexpected parameters in the validation regions. If not,
     /// only the parameters present in the expected parameters file will be validated.
     #[arg(long)]
-    check_unexpected: bool,
+    pub check_unexpected: bool,
 
     /// Optional path where the validation results should be written
     #[arg(long)]
-    write_results_path: Option<PathBuf>,
+    pub write_results_path: Option<PathBuf>,
 
     /// Optional filter to only write validation results with these statuses to the above path
     /// Available statuses are: `Correct`, `Incorrect`, `Missing`, `Unexpected`
     #[arg(long, requires = "write_results_path")]
-    write_results_filter: Option<Vec<SsmValidationResultStatus>>,
+    pub write_results_filter: Option<Vec<SsmValidationResultStatus>>,
 
     /// If this flag is added, print the results summary table as JSON instead of a
     /// plaintext table
     #[arg(long)]
-    json: bool,
+    pub json: bool,
 }
 
 /// Performs SSM parameter validation and returns the `SsmValidationResults` object
 pub async fn validate(
-    args: &Args,
+    infra_config_path: &Path,
     validate_ssm_args: &ValidateSsmArgs,
 ) -> Result<SsmValidationResults> {
     info!("Parsing Infra.toml file");
 
     // If a lock file exists, use that, otherwise use Infra.toml
-    let infra_config = InfraConfig::from_path_or_lock(&args.infra_config_path, false)
-        .context(error::ConfigSnafu)?;
+    let infra_config =
+        InfraConfig::from_path_or_lock(infra_config_path, false).context(error::ConfigSnafu)?;
 
     let aws = infra_config.aws.clone().unwrap_or_default();
 
@@ -236,8 +235,11 @@ pub(crate) async fn parse_parameters(
 }
 
 /// Common entrypoint from main()
-pub(crate) async fn run(args: &Args, validate_ssm_args: &ValidateSsmArgs) -> Result<()> {
-    let results = validate(args, validate_ssm_args).await?;
+pub(crate) async fn run(
+    infra_config_path: &Path,
+    validate_ssm_args: &ValidateSsmArgs,
+) -> Result<()> {
+    let results = validate(infra_config_path, validate_ssm_args).await?;
 
     if validate_ssm_args.json {
         println!(

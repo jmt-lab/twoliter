@@ -12,21 +12,23 @@ mod pe;
 mod summary;
 mod verity;
 
+pub use ami::AmiInfo;
 /// The comparison behind `reprosys compare`, for callers that compare images themselves.
 pub use compare::{compare as compare_images, ImageReport, RegionReport, Report, Verdict};
+pub use download::Downloaded;
+pub use error::Result;
 
-use crate::error::Result;
 use clap::{Args as ClapArgs, Parser, Subcommand};
 use pcrsys::aws::build_client_config;
 use serde::Serialize;
 use snafu::{OptionExt, ResultExt};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use tokio::signal::unix::{signal, SignalKind};
 
 /// Exit code of `compare` when the comparison ran but verification failed.
-const EXIT_NOT_VERIFIED: u8 = 2;
+pub const EXIT_NOT_VERIFIED: u8 = 2;
 
 #[derive(Parser)]
 #[command(
@@ -38,19 +40,20 @@ struct Args {
     command: Command,
 }
 
+/// Selects an AMI and the AWS credentials to reach it.
 #[derive(ClapArgs)]
-struct AwsArgs {
+pub struct AwsArgs {
     /// AMI ID (e.g., ami-0123456789abcdef0)
     #[arg(long)]
-    ami_id: String,
+    pub ami_id: String,
 
     /// AWS region to use
     #[arg(long)]
-    region: Option<String>,
+    pub region: Option<String>,
 
     /// AWS profile to use
     #[arg(long)]
-    profile: Option<String>,
+    pub profile: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -75,60 +78,62 @@ enum Command {
     Compare(CompareArgs),
 }
 
+/// Inputs to `compare`.
 #[derive(ClapArgs)]
-struct CompareArgs {
+pub struct CompareArgs {
     /// Image rebuilt from source
     #[arg(long)]
-    expected: PathBuf,
+    pub expected: PathBuf,
 
     /// Image downloaded from the AMI
     #[arg(long)]
-    actual: PathBuf,
+    pub actual: PathBuf,
 
     /// Data image rebuilt from source. If only one of the data images is
     /// given, verification fails.
     #[arg(long)]
-    expected_data: Option<PathBuf>,
+    pub expected_data: Option<PathBuf>,
 
     /// Data image downloaded from the AMI
     #[arg(long)]
-    actual_data: Option<PathBuf>,
+    pub actual_data: Option<PathBuf>,
 
     /// Also write the JSON report to this file
     #[arg(long)]
-    report: Option<PathBuf>,
+    pub report: Option<PathBuf>,
 
     /// Write a detailed log of every comparison step to this file, as JSON
     /// Lines
     #[arg(long)]
-    log: Option<PathBuf>,
+    pub log: Option<PathBuf>,
 
     /// The AMI's description, as printed by `resolve`, for the summary and the log
     #[arg(long)]
-    ami_info: Option<PathBuf>,
+    pub ami_info: Option<PathBuf>,
 
     /// Print a summary of the report instead of the report
     #[arg(long, requires = "ami_info")]
-    summary: bool,
+    pub summary: bool,
 
     /// List every differing file, full hashes and the notes in the summary
     #[arg(long)]
-    verbose: bool,
+    pub verbose: bool,
 
     /// The twoliter version that rebuilt the image, for the log
     #[arg(long)]
-    twoliter_version: Option<String>,
+    pub twoliter_version: Option<String>,
 
     /// The source checkout the image was rebuilt from, for the log
     #[arg(long)]
-    source_dir: Option<PathBuf>,
+    pub source_dir: Option<PathBuf>,
 }
 
+/// What `download` printed: the AMI and the images written.
 #[derive(Serialize)]
-struct DownloadOutput {
-    ami: ami::AmiInfo,
+pub struct DownloadOutput {
+    pub ami: ami::AmiInfo,
     #[serde(flatten)]
-    images: download::Downloaded,
+    pub images: download::Downloaded,
 }
 
 struct Clients {
@@ -174,7 +179,11 @@ fn print_json<T: Serialize>(value: &T) -> Result<String> {
     Ok(json)
 }
 
-fn compare(args: CompareArgs) -> Result<ExitCode> {
+/// Compares a rebuilt image against a downloaded one (`reprosys compare`).
+///
+/// Prints the report (or its summary) and writes the optional report and log files, then returns
+/// the verdict; the CLI exits with [`EXIT_NOT_VERIFIED`] when it is [`Verdict::Failed`].
+pub fn compare(args: CompareArgs) -> Result<Verdict> {
     let info = (args.ami_info.as_ref())
         .map(|path| -> Result<ami::AmiInfo> {
             let json = std::fs::read(path)
@@ -221,41 +230,54 @@ fn compare(args: CompareArgs) -> Result<ExitCode> {
         std::fs::write(&path, json)
             .whatever_context(format!("failed to write {}", path.display()))?;
     }
-    Ok(match result.verdict {
-        compare::Verdict::Verified => ExitCode::SUCCESS,
-        compare::Verdict::Failed => ExitCode::from(EXIT_NOT_VERIFIED),
-    })
+    Ok(result.verdict)
+}
+
+/// Resolves the variant, architecture, version and build ID that produced an AMI
+/// (`reprosys resolve`).
+pub async fn resolve(aws: &AwsArgs) -> Result<AmiInfo> {
+    Clients::new(aws).await?.resolve(&aws.ami_id).await
+}
+
+/// Downloads an AMI's root and data snapshots as raw images into `out_dir` (`reprosys download`).
+///
+/// Snapshot copies are deleted if the process is interrupted with SIGINT or SIGTERM.
+pub async fn download(aws: &AwsArgs, out_dir: &Path) -> Result<DownloadOutput> {
+    let clients = Clients::new(aws).await?;
+    let info = clients.resolve(&aws.ami_id).await?;
+    let downloader = download::Downloader::new(clients.ec2, clients.ebs, clients.region);
+    // Delete snapshot copies when interrupted.
+    let mut sigint = signal(SignalKind::interrupt()).whatever_context("failed to handle SIGINT")?;
+    let mut sigterm =
+        signal(SignalKind::terminate()).whatever_context("failed to handle SIGTERM")?;
+    let images = tokio::select! {
+        images = downloader.download(&info, out_dir) => images?,
+        _ = sigint.recv() => {
+            downloader.cleanup().await;
+            snafu::whatever!("interrupted");
+        }
+        _ = sigterm.recv() => {
+            downloader.cleanup().await;
+            snafu::whatever!("terminated");
+        }
+    };
+    Ok(DownloadOutput { ami: info, images })
 }
 
 async fn run_args(args: Args) -> Result<ExitCode> {
     match args.command {
         Command::Resolve { aws } => {
-            let clients = Clients::new(&aws).await?;
-            print_json(&clients.resolve(&aws.ami_id).await?)?;
+            print_json(&resolve(&aws).await?)?;
         }
         Command::Download { aws, out_dir } => {
-            let clients = Clients::new(&aws).await?;
-            let info = clients.resolve(&aws.ami_id).await?;
-            let downloader = download::Downloader::new(clients.ec2, clients.ebs, clients.region);
-            // Delete snapshot copies when interrupted.
-            let mut sigint =
-                signal(SignalKind::interrupt()).whatever_context("failed to handle SIGINT")?;
-            let mut sigterm =
-                signal(SignalKind::terminate()).whatever_context("failed to handle SIGTERM")?;
-            let images = tokio::select! {
-                images = downloader.download(&info, &out_dir) => images?,
-                _ = sigint.recv() => {
-                    downloader.cleanup().await;
-                    snafu::whatever!("interrupted");
-                }
-                _ = sigterm.recv() => {
-                    downloader.cleanup().await;
-                    snafu::whatever!("terminated");
-                }
-            };
-            print_json(&DownloadOutput { ami: info, images })?;
+            print_json(&download(&aws, &out_dir).await?)?;
         }
-        Command::Compare(args) => return compare(args),
+        Command::Compare(args) => {
+            return Ok(match compare(args)? {
+                Verdict::Verified => ExitCode::SUCCESS,
+                Verdict::Failed => ExitCode::from(EXIT_NOT_VERIFIED),
+            })
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

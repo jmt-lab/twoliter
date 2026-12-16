@@ -13,7 +13,6 @@ use crate::aws::ami::public::ami_is_public;
 use crate::aws::publish_ami::{get_snapshots, modify_image, modify_snapshots, ModifyOptions};
 use crate::aws::{client::build_client_config, region_from_string};
 use crate::frompath::FromPath;
-use crate::Args;
 use aws_sdk_ebs::Client as EbsClient;
 use aws_sdk_ec2::error::ProvideErrorMetadata;
 use aws_sdk_ec2::operation::copy_image::{CopyImageError, CopyImageOutput};
@@ -36,62 +35,62 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use snafu::{ensure, OptionExt, ResultExt};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use wait::wait_for_ami;
 
 const WARN_SEPARATOR: &str = "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!";
 
 /// Builds Bottlerocket AMIs using latest build artifacts
 #[derive(Debug, Parser)]
-pub(crate) struct AmiArgs {
+pub struct AmiArgs {
     /// Path to the image containing the os volume
     #[arg(short = 'o', long)]
-    os_image: PathBuf,
+    pub os_image: PathBuf,
 
     /// Path to the image containing the data volume
     #[arg(short = 'd', long)]
-    data_image: Option<PathBuf>,
+    pub data_image: Option<PathBuf>,
 
     /// Path to the variant manifest
     #[arg(short = 'v', long, value_parser = parse_variant_manifest)]
-    variant_manifest: VariantManifest,
+    pub variant_manifest: VariantManifest,
 
     /// Path to the UEFI data
     #[arg(short = 'e', long, value_parser = parse_uefi_data)]
-    uefi_data: Option<FromPath<String>>,
+    pub uefi_data: Option<FromPath<String>>,
 
     /// The architecture of the machine image
     #[arg(short = 'a', long)]
-    arch: String,
+    pub arch: String,
 
     /// The desired AMI name
     #[arg(short = 'n', long)]
-    name: String,
+    pub name: String,
 
     /// The desired AMI description
     #[arg(long)]
-    description: Option<String>,
+    pub description: Option<String>,
 
     /// Don't display progress bars
     #[arg(long)]
-    no_progress: bool,
+    pub no_progress: bool,
 
     /// Regions where you want the AMI, the first will be used as the base for copying
     #[arg(long, value_delimiter = ',')]
-    regions: Vec<String>,
+    pub regions: Vec<String>,
 
     /// amispec file containing AMI registration options.
     #[arg(long, value_parser = parse_toml_file::<toml::Table>)]
-    amispec_file: Option<FromPath<toml::Table>>,
+    pub amispec_file: Option<FromPath<toml::Table>>,
 
     /// If specified, save created regional AMI IDs in JSON at this path.
     #[arg(long)]
-    ami_output: Option<PathBuf>,
+    pub ami_output: Option<PathBuf>,
 }
 
 /// Common entrypoint from main()
-pub(crate) async fn run(args: &Args, ami_args: &AmiArgs) -> Result<()> {
-    match _run(args, ami_args).await {
+pub(crate) async fn run(infra_config_path: &Path, ami_args: &AmiArgs) -> Result<()> {
+    match _run(infra_config_path, ami_args).await {
         Ok(amis) => {
             // Write the AMI IDs to file if requested
             if let Some(ref path) = ami_args.ami_output {
@@ -105,12 +104,12 @@ pub(crate) async fn run(args: &Args, ami_args: &AmiArgs) -> Result<()> {
     }
 }
 
-async fn _run(args: &Args, ami_args: &AmiArgs) -> Result<HashMap<String, Image>> {
+async fn _run(infra_config_path: &Path, ami_args: &AmiArgs) -> Result<HashMap<String, Image>> {
     let mut amis = HashMap::new();
 
     // If a lock file exists, use that, otherwise use Infra.toml or default
-    let infra_config = InfraConfig::from_path_or_lock(&args.infra_config_path, true)
-        .context(error::ConfigSnafu)?;
+    let infra_config =
+        InfraConfig::from_path_or_lock(infra_config_path, true).context(error::ConfigSnafu)?;
     trace!("Using infra config: {infra_config:?}");
 
     let aws = infra_config.aws.unwrap_or_default();
@@ -562,7 +561,7 @@ pub(crate) fn parse_toml_file<T: DeserializeOwned>(filepath: &str) -> Result<Fro
 ///
 /// This allows us to emit more helpful error messages when an error occurs due to a variant
 /// definition.
-pub(crate) type VariantManifest = FromPath<ManifestInfo>;
+pub type VariantManifest = FromPath<ManifestInfo>;
 
 pub(crate) fn parse_variant_manifest(filepath: &str) -> Result<VariantManifest> {
     let manifest =

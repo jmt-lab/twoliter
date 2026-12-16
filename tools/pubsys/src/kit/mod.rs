@@ -1,1 +1,1 @@
-pub(crate) mod publish_kit;
+pub mod publish_kit;

@@ -1,7 +1,6 @@
 //! The upload_ova module owns the 'upload_ova' subcommand and is responsible for collating all of
 //! the config necessary to upload an OVA bundle to VMware datacenters.
 use crate::vmware::govc::Govc;
-use crate::Args;
 use clap::Parser;
 use log::{debug, info, trace};
 use pubsys_config::vmware::{
@@ -11,7 +10,7 @@ use pubsys_config::vmware::{
 use pubsys_config::InfraConfig;
 use serde::Serialize;
 use snafu::{ensure, OptionExt, ResultExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 use tinytemplate::TinyTemplate;
 use tokio::fs;
@@ -20,33 +19,33 @@ const SPEC_TEMPLATE_NAME: &str = "spec_template";
 
 /// Uploads a Bottlerocket OVA to VMware datacenters
 #[derive(Debug, Parser)]
-pub(crate) struct UploadArgs {
+pub struct UploadArgs {
     /// Path to the OVA image
     #[arg(short = 'o', long)]
-    ova: PathBuf,
+    pub ova: PathBuf,
 
     /// Path to the import spec
     #[arg(short = 's', long)]
-    spec: PathBuf,
+    pub spec: PathBuf,
 
     /// The desired VM name
     #[arg(short = 'n', long)]
-    name: String,
+    pub name: String,
 
     /// Make the uploaded OVA a VM template
     #[arg(long)]
-    mark_as_template: bool,
+    pub mark_as_template: bool,
 
     /// Datacenters to which you want to upload the OVA
     #[arg(long, value_delimiter = ',')]
-    datacenters: Vec<String>,
+    pub datacenters: Vec<String>,
 }
 
 /// Common entrypoint from main()
-pub(crate) async fn run(args: &Args, upload_args: &UploadArgs) -> Result<()> {
+pub(crate) async fn run(infra_config_path: &Path, upload_args: &UploadArgs) -> Result<()> {
     // If a lock file exists, use that, otherwise use Infra.toml or default
-    let infra_config = InfraConfig::from_path_or_lock(&args.infra_config_path, true)
-        .context(error::InfraConfigSnafu)?;
+    let infra_config =
+        InfraConfig::from_path_or_lock(infra_config_path, true).context(error::InfraConfigSnafu)?;
     trace!("Using infra config: {infra_config:?}");
 
     let vmware = infra_config

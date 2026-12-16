@@ -19,7 +19,8 @@ gptman.workspace = true
 hex.workspace = true
 hmac.workspace = true
 object.workspace = true
-pcrsys.workspace = true
+# The library only; the workspace entry also carries the pcrsys binary artifact.
+pcrsys = { version = "0.1", path = "../pcrsys" }
 regex.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

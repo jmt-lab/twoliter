@@ -22,11 +22,11 @@ Configuration comes from:
 * Policy files for repo metadata expiration and update wave timing
 */
 
-mod aws;
+pub mod aws;
 pub mod frompath;
-mod kit;
-mod repo;
-mod vmware;
+pub mod kit;
+pub mod repo;
+pub mod vmware;
 
 use bytes::Bytes;
 use clap::Parser;
@@ -36,7 +36,7 @@ use semver::Version;
 use simplelog::{CombinedLogger, Config as LogConfig, ConfigBuilder, LevelFilter, SimpleLogger};
 use snafu::ResultExt;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Termination};
 use std::result::Result as StdResult;
 use tough::error::Error as ToughError;
@@ -101,62 +101,93 @@ where
         }
     }
 
+    let infra = args.infra_config_path.as_path();
     match args.subcommand {
-        SubCommands::Repo(ref repo_args) => {
-            repo::run(&args, repo_args).await.context(error::RepoSnafu)
-        }
-        SubCommands::ValidateRepo(ref validate_repo_args) => {
-            repo::validate_repo::run(&args, validate_repo_args)
-                .await
-                .context(error::ValidateRepoSnafu)
-        }
-        SubCommands::CheckRepoExpirations(ref check_expirations_args) => {
-            repo::check_expirations::run(&args, check_expirations_args)
-                .await
-                .context(error::CheckExpirationsSnafu)
-        }
-        SubCommands::RefreshRepo(ref refresh_repo_args) => {
-            repo::refresh_repo::run(&args, refresh_repo_args)
-                .await
-                .context(error::RefreshRepoSnafu)
-        }
-        SubCommands::FetchVariant(ref fetch_variant_args) => {
-            repo::fetch_variant::run(&args, fetch_variant_args)
-                .await
-                .context(error::FetchVariantSnafu)
-        }
-        SubCommands::Ami(ref ami_args) => aws::ami::run(&args, ami_args)
-            .await
-            .context(error::AmiSnafu),
-        SubCommands::PublishAmi(ref publish_args) => aws::publish_ami::run(&args, publish_args)
-            .await
-            .context(error::PublishAmiSnafu),
-        SubCommands::Ssm(ref ssm_args) => aws::ssm::run(&args, ssm_args)
-            .await
-            .context(error::SsmSnafu),
-        SubCommands::PromoteSsm(ref promote_args) => aws::promote_ssm::run(&args, promote_args)
-            .await
-            .context(error::PromoteSsmSnafu),
-        SubCommands::ValidateSsm(ref validate_ssm_args) => {
-            aws::validate_ssm::run(&args, validate_ssm_args)
-                .await
-                .context(error::ValidateSsmSnafu)
-        }
-        SubCommands::ValidateAmi(ref validate_ami_args) => {
-            aws::validate_ami::run(&args, validate_ami_args)
-                .await
-                .context(error::ValidateAmiSnafu)
-        }
-        SubCommands::UploadOva(ref upload_args) => vmware::upload_ova::run(&args, upload_args)
-            .await
-            .context(error::UploadOvaSnafu),
-        SubCommands::PublishKit(ref publish_kit_args) => {
-            kit::publish_kit::run(&args, publish_kit_args)
-                .await
-                .context(error::PublishKitSnafu)
-        }
+        SubCommands::Repo(ref a) => build_repo(infra, a).await,
+        SubCommands::ValidateRepo(ref a) => validate_repo(infra, a).await,
+        SubCommands::CheckRepoExpirations(ref a) => check_repo_expirations(infra, a).await,
+        SubCommands::RefreshRepo(ref a) => refresh_repo(infra, a).await,
+        SubCommands::FetchVariant(ref a) => fetch_variant(infra, a).await,
+        SubCommands::Ami(ref a) => build_ami(infra, a).await,
+        SubCommands::PublishAmi(ref a) => publish_ami(infra, a).await,
+        SubCommands::Ssm(ref a) => build_ssm(infra, a).await,
+        SubCommands::PromoteSsm(ref a) => promote_ssm(infra, a).await,
+        SubCommands::ValidateSsm(ref a) => validate_ssm(infra, a).await,
+        SubCommands::ValidateAmi(ref a) => validate_ami(infra, a).await,
+        SubCommands::UploadOva(ref a) => upload_ova(infra, a).await,
+        #[cfg(feature = "publish-kit")]
+        SubCommands::PublishKit(ref a) => publish_kit(infra, a).await,
     }
 }
+
+/// Defines a typed library entry point that runs one subcommand against an Infra.toml path.
+///
+/// These do not set up logging or a runtime: the caller owns both.
+macro_rules! entry_point {
+    ($(#[$doc:meta])* $name:ident, $args:ty, $run:path, $snafu:ident) => {
+        $(#[$doc])*
+        pub async fn $name(infra_config_path: &Path, args: &$args) -> Result<()> {
+            Ok($run(infra_config_path, args).await.context(error::$snafu)?)
+        }
+    };
+}
+
+entry_point!(
+    /// `pubsys repo`: builds a TUF repo from the given images.
+    build_repo, repo::RepoArgs, repo::run, RepoSnafu
+);
+entry_point!(
+    /// `pubsys validate-repo`
+    validate_repo, repo::validate_repo::ValidateRepoArgs, repo::validate_repo::run, ValidateRepoSnafu
+);
+entry_point!(
+    /// `pubsys check-repo-expirations`
+    check_repo_expirations,
+    repo::check_expirations::CheckExpirationsArgs,
+    repo::check_expirations::run,
+    CheckExpirationsSnafu
+);
+entry_point!(
+    /// `pubsys refresh-repo`
+    refresh_repo, repo::refresh_repo::RefreshRepoArgs, repo::refresh_repo::run, RefreshRepoSnafu
+);
+entry_point!(
+    /// `pubsys fetch-variant`
+    fetch_variant, repo::fetch_variant::FetchVariantArgs, repo::fetch_variant::run, FetchVariantSnafu
+);
+entry_point!(
+    /// `pubsys ami`: registers and copies AMIs.
+    build_ami, aws::ami::AmiArgs, aws::ami::run, AmiSnafu
+);
+entry_point!(
+    /// `pubsys publish-ami`: grants or revokes AMI launch permissions.
+    publish_ami, aws::publish_ami::Who, aws::publish_ami::run, PublishAmiSnafu
+);
+entry_point!(
+    /// `pubsys validate-ami`
+    validate_ami, aws::validate_ami::ValidateAmiArgs, aws::validate_ami::run, ValidateAmiSnafu
+);
+entry_point!(
+    /// `pubsys ssm`: sets SSM parameters for built AMIs.
+    build_ssm, aws::ssm::SsmArgs, aws::ssm::run, SsmSnafu
+);
+entry_point!(
+    /// `pubsys promote-ssm`
+    promote_ssm, aws::promote_ssm::PromoteArgs, aws::promote_ssm::run, PromoteSsmSnafu
+);
+entry_point!(
+    /// `pubsys validate-ssm`
+    validate_ssm, aws::validate_ssm::ValidateSsmArgs, aws::validate_ssm::run, ValidateSsmSnafu
+);
+entry_point!(
+    /// `pubsys upload-ova`
+    upload_ova, vmware::upload_ova::UploadArgs, vmware::upload_ova::run, UploadOvaSnafu
+);
+#[cfg(feature = "publish-kit")]
+entry_point!(
+    /// `pubsys publish-kit`
+    publish_kit, kit::publish_kit::PublishKitArgs, kit::publish_kit::run, PublishKitSnafu
+);
 
 /// Automates publishing of Bottlerocket updates
 #[derive(Debug, Parser)]
@@ -190,6 +221,7 @@ enum SubCommands {
 
     UploadOva(Box<vmware::upload_ova::UploadArgs>),
 
+    #[cfg(feature = "publish-kit")]
     PublishKit(Box<kit::publish_kit::PublishKitArgs>),
 }
 
@@ -285,6 +317,7 @@ mod error {
             source: crate::aws::validate_ami::Error,
         },
 
+        #[cfg(feature = "publish-kit")]
         #[snafu(display("Failed to publish kit: {}", source))]
         PublishKit {
             source: crate::kit::publish_kit::Error,
@@ -299,4 +332,27 @@ mod error {
         }
     }
 }
-type Result<T> = std::result::Result<T, error::Error>;
+/// An error from a pubsys entry point.
+#[derive(Debug)]
+pub struct Error(Box<error::Error>);
+
+impl From<error::Error> for Error {
+    fn from(error: error::Error) -> Self {
+        Self(Box::new(error))
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.0.source()
+    }
+}
+
+/// The result of a pubsys entry point.
+pub type Result<T> = std::result::Result<T, Error>;

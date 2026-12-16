@@ -6,7 +6,6 @@ use crate::aws::ssm::template::RenderedParametersMap;
 use crate::aws::ssm::{key_difference, ssm, template, BuildContext, SsmKey};
 use crate::aws::validate_ssm::parse_parameters;
 use crate::aws::{parse_arch, region_from_string};
-use crate::Args;
 use aws_sdk_ec2::types::ArchitectureValues;
 use aws_sdk_ssm::{config::Region, Client as SsmClient};
 use clap::{ArgGroup, Parser};
@@ -14,7 +13,7 @@ use log::{info, trace};
 use pubsys_config::InfraConfig;
 use snafu::{ensure, ResultExt};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Copies sets of SSM parameters
 #[derive(Debug, Parser)]
@@ -23,43 +22,43 @@ use std::path::PathBuf;
         .arg("dry_run")
         .requires("ssm_parameter_output")
 ))]
-pub(crate) struct PromoteArgs {
+pub struct PromoteArgs {
     /// The architecture of the machine image
     #[arg(long, value_parser = parse_arch)]
-    arch: ArchitectureValues,
+    pub arch: ArchitectureValues,
 
     /// The variant name for the current build
     #[arg(long)]
-    variant: String,
+    pub variant: String,
 
     /// Version number (or string) to copy from
     #[arg(long)]
-    source: String,
+    pub source: String,
 
     /// Version number (or string) to copy to
     #[arg(long)]
-    target: String,
+    pub target: String,
 
     /// Comma-separated list of regions to promote in, overriding Infra.toml
     #[arg(long, value_delimiter = ',')]
-    regions: Vec<String>,
+    pub regions: Vec<String>,
 
     /// File holding the parameter templates
     #[arg(long)]
-    template_path: PathBuf,
+    pub template_path: PathBuf,
 
     /// If set, contains the path to the file holding the original SSM parameters
     /// and where the newly promoted parameters will be written
     #[arg(long)]
-    ssm_parameter_output: Option<PathBuf>,
+    pub ssm_parameter_output: Option<PathBuf>,
 
     /// If enabled, only parameter manifest will generated, and SSM will not promoted
     #[arg(long)]
-    dry_run: bool,
+    pub dry_run: bool,
 }
 
 /// Common entrypoint from main()
-pub(crate) async fn run(args: &Args, promote_args: &PromoteArgs) -> Result<()> {
+pub(crate) async fn run(infra_config_path: &Path, promote_args: &PromoteArgs) -> Result<()> {
     info!(
         "Promoting SSM parameters from {} to {}",
         promote_args.source, promote_args.target
@@ -68,8 +67,8 @@ pub(crate) async fn run(args: &Args, promote_args: &PromoteArgs) -> Result<()> {
     // Setup   =^..^=   =^..^=   =^..^=   =^..^=   =^..^=   =^..^=   =^..^=   =^..^=
 
     // If a lock file exists, use that, otherwise use Infra.toml
-    let infra_config = InfraConfig::from_path_or_lock(&args.infra_config_path, false)
-        .context(error::ConfigSnafu)?;
+    let infra_config =
+        InfraConfig::from_path_or_lock(infra_config_path, false).context(error::ConfigSnafu)?;
 
     trace!("Parsed infra config: {infra_config:#?}");
     let aws = infra_config.aws.unwrap_or_default();

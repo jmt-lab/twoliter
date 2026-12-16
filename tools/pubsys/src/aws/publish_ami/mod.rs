@@ -6,7 +6,6 @@ use crate::aws::ami::wait::{self, wait_for_ami};
 use crate::aws::ami::Image;
 use crate::aws::client::build_client_config;
 use crate::aws::region_from_string;
-use crate::Args;
 use aws_sdk_ec2::error::ProvideErrorMetadata;
 use aws_sdk_ec2::operation::{
     modify_image_attribute::{ModifyImageAttributeError, ModifyImageAttributeOutput},
@@ -26,52 +25,52 @@ use pubsys_config::InfraConfig;
 use snafu::{ensure, OptionExt, ResultExt};
 use std::collections::{HashMap, HashSet};
 use std::iter::FromIterator;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::fs;
 
 #[derive(Debug, Parser)]
 #[group(id = "who", required = true, multiple = true)]
-pub(crate) struct ModifyOptions {
+pub struct ModifyOptions {
     /// User IDs to give/remove access
     #[arg(long, value_delimiter = ',', group = "who")]
-    pub(crate) user_ids: Vec<String>,
+    pub user_ids: Vec<String>,
     /// Group names to give/remove access
     #[arg(long, value_delimiter = ',', group = "who")]
-    pub(crate) group_names: Vec<String>,
+    pub group_names: Vec<String>,
     /// Organization arns to give/remove access
     #[arg(long, value_delimiter = ',', group = "who")]
-    pub(crate) organization_arns: Vec<String>,
+    pub organization_arns: Vec<String>,
     /// Organizational unit arns to give/remove access
     #[arg(long, value_delimiter = ',', group = "who")]
-    pub(crate) organizational_unit_arns: Vec<String>,
+    pub organizational_unit_arns: Vec<String>,
 }
 
 /// Grants or revokes permissions to Bottlerocket AMIs
 #[derive(Debug, ClapArgs)]
 #[group(id = "mode", required = true, multiple = false)]
-pub(crate) struct Who {
+pub struct Who {
     /// Path to the JSON file containing regional AMI IDs to modify
     #[arg(long)]
-    ami_input: PathBuf,
+    pub ami_input: PathBuf,
 
     /// Comma-separated list of regions to publish in, overriding Infra.toml; given regions must be
     /// in the --ami-input file
     #[arg(long, value_delimiter = ',')]
-    regions: Vec<String>,
+    pub regions: Vec<String>,
 
     /// Grant access to the given users/groups
     #[arg(long, group = "mode")]
-    grant: bool,
+    pub grant: bool,
     /// Revoke access from the given users/groups
     #[arg(long, group = "mode")]
-    revoke: bool,
+    pub revoke: bool,
 
     #[command(flatten)]
-    modify_opts: ModifyOptions,
+    pub modify_opts: ModifyOptions,
 }
 
 /// Common entrypoint from main()
-pub(crate) async fn run(args: &Args, publish_args: &Who) -> Result<()> {
+pub(crate) async fn run(infra_config_path: &Path, publish_args: &Who) -> Result<()> {
     let (operation, description) = if publish_args.grant {
         (OperationType::Add, "granting access")
     } else if publish_args.revoke {
@@ -108,8 +107,8 @@ pub(crate) async fn run(args: &Args, publish_args: &Who) -> Result<()> {
     );
 
     // If a lock file exists, use that, otherwise use Infra.toml or default
-    let infra_config = InfraConfig::from_path_or_lock(&args.infra_config_path, true)
-        .context(error::ConfigSnafu)?;
+    let infra_config =
+        InfraConfig::from_path_or_lock(infra_config_path, true).context(error::ConfigSnafu)?;
     trace!("Using infra config: {infra_config:?}");
 
     let aws = infra_config.aws.unwrap_or_default();

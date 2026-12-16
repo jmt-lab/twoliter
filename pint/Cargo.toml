@@ -10,6 +10,7 @@ build = "build.rs"
 # carry `artifact` keys, and pint must not use artifact dependencies (docs/pint/02). Where pint
 # needs a newer major than the workspace, it declares the version here (D6).
 [dependencies]
+advisory-checker = { version = "0.1", path = "../tools/advisory-checker" }
 anyhow.workspace = true
 async-trait.workspace = true
 base64.workspace = true
@@ -28,7 +29,9 @@ hex.workspace = true
 object.workspace = true
 ocilot = "0.4"
 pcrsys = { version = "0.1", path = "../tools/pcrsys" }
+pubsys = { version = "0.1", path = "../tools/pubsys", default-features = false }
 pubsys-config = { version = "0.1", path = "../tools/pubsys-config" }
+reprosys = { version = "0.1", path = "../tools/reprosys" }
 # The aws-lc-rs backend, which the workspace already builds; ring is not linked.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "zeroize"] }
 semver = { workspace = true, features = ["serde"] }

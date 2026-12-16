@@ -2,39 +2,39 @@
 //! a given TUF repository by attempting to load the repository and download its targets.
 
 use crate::repo::{error as repo_error, repo_urls};
-use crate::{read_stream, repo, Args};
+use crate::{read_stream, repo};
 use clap::Parser;
 use futures::{stream, StreamExt};
 use log::{error, info, trace};
 use pubsys_config::InfraConfig;
 use snafu::{OptionExt, ResultExt};
 use std::io::Cursor;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::io;
 use tough::{Repository, RepositoryLoader, TargetName};
 use url::Url;
 
 /// Validates a set of TUF repositories
 #[derive(Debug, Parser)]
-pub(crate) struct ValidateRepoArgs {
+pub struct ValidateRepoArgs {
     #[arg(long)]
     /// Use this named repo infrastructure from Infra.toml
-    repo: String,
+    pub repo: String,
 
     #[arg(long)]
     /// The architecture of the repo being validated
-    arch: String,
+    pub arch: String,
     #[arg(long)]
     /// The variant of the repo being validated
-    variant: String,
+    pub variant: String,
 
     #[arg(long)]
     /// Path to root.json for this repo
-    root_role_path: PathBuf,
+    pub root_role_path: PathBuf,
 
     #[arg(long)]
     /// Specifies whether to validate all listed targets by attempting to download them
-    validate_targets: bool,
+    pub validate_targets: bool,
 }
 
 /// If we are on a machine with a large number of cores, then we limit the number of simultaneous
@@ -126,9 +126,12 @@ async fn validate_repo(
 }
 
 /// Common entrypoint from main()
-pub(crate) async fn run(args: &Args, validate_repo_args: &ValidateRepoArgs) -> Result<(), Error> {
+pub(crate) async fn run(
+    infra_config_path: &Path,
+    validate_repo_args: &ValidateRepoArgs,
+) -> Result<(), Error> {
     // If a lock file exists, use that, otherwise use Infra.toml
-    let infra_config = InfraConfig::from_path_or_lock(&args.infra_config_path, false)
+    let infra_config = InfraConfig::from_path_or_lock(infra_config_path, false)
         .context(repo_error::ConfigSnafu)?;
     trace!("Parsed infra config: {infra_config:?}");
     let repo_config = infra_config

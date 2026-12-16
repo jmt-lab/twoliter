@@ -1,46 +1,51 @@
-use crate::Args;
 use clap::Parser;
-use log::{debug, info, trace};
-use oci_cli_wrapper::{DockerArchitecture, ImageTool};
-use pubsys_config::InfraConfig;
-use snafu::{ensure, OptionExt, ResultExt};
 use std::path::PathBuf;
+#[cfg(feature = "publish-kit")]
+use {
+    log::{debug, info, trace},
+    oci_cli_wrapper::{DockerArchitecture, ImageTool},
+    pubsys_config::InfraConfig,
+    snafu::{ensure, OptionExt, ResultExt},
+    std::path::Path,
+};
 
 /// Takes a local kit built using buildsys and publishes it to a vendor specified in Infra.toml
 #[derive(Debug, Parser)]
-pub(crate) struct PublishKitArgs {
+pub struct PublishKitArgs {
     /// Location of the local kit
     #[arg(long)]
-    kit_path: PathBuf,
+    pub kit_path: PathBuf,
 
     /// Vendor to publish kit to
     #[arg(long)]
-    vendor: String,
+    pub vendor: String,
 
     /// Optionally push the kit a different repository name
     #[arg(long)]
-    repo: Option<String>,
+    pub repo: Option<String>,
 
     /// The version of the kit that should be published
     #[arg(long)]
-    version: String,
+    pub version: String,
 
     /// The build id of the kit that should be published
     #[arg(long)]
-    build_id: String,
+    pub build_id: String,
 }
 
-pub(crate) async fn run(args: &Args, publish_kit_args: &PublishKitArgs) -> Result<()> {
+#[cfg(feature = "publish-kit")]
+pub(crate) async fn run(infra_config_path: &Path, publish_kit_args: &PublishKitArgs) -> Result<()> {
     let image_tool = ImageTool::from_builtin_krane();
 
     // If a lock file exists, use that, otherwise use Infra.toml
-    let infra_config = InfraConfig::from_path_or_lock(&args.infra_config_path, false)
-        .context(error::ConfigSnafu)?;
+    let infra_config =
+        InfraConfig::from_path_or_lock(infra_config_path, false).context(error::ConfigSnafu)?;
     trace!("Parsed infra config: {infra_config:?}");
 
     publish_kit(infra_config, publish_kit_args, &image_tool).await
 }
 
+#[cfg(feature = "publish-kit")]
 async fn publish_kit(
     infra_config: InfraConfig,
     publish_kit_args: &PublishKitArgs,
@@ -121,6 +126,7 @@ async fn publish_kit(
     Ok(())
 }
 
+#[cfg(feature = "publish-kit")]
 mod error {
     use snafu::Snafu;
     use std::path::PathBuf;
@@ -156,6 +162,8 @@ mod error {
     }
 }
 
+#[cfg(feature = "publish-kit")]
 pub(crate) use error::Error;
 
+#[cfg(feature = "publish-kit")]
 type Result<T> = std::result::Result<T, Error>;
