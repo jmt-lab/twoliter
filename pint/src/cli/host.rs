@@ -326,6 +326,24 @@ pub(super) async fn repro(args: &Args, r: &Repro) -> crate::Result<()> {
     }
 }
 
+pub(super) fn check_migrations(args: &Args) -> crate::Result<()> {
+    use crate::check::migrations::{Outcome, check, report};
+    match check(&args.root()?).map_err(failed)? {
+        Outcome::Skipped => {
+            println!("No Release.toml found, skipping checks for migrations.");
+            Ok(())
+        }
+        Outcome::Checked(problems) if problems.is_empty() => Ok(()),
+        Outcome::Checked(problems) => {
+            print!("{}", report(&problems));
+            Err(failed(format!(
+                "found {} problem(s) with data store migrations",
+                problems.len()
+            )))
+        }
+    }
+}
+
 pub(super) fn check_advisories(args: &Args, c: &CheckAdvisories) -> crate::Result<()> {
     let root = args.root()?;
     let advisories = (c.advisories_dir.clone()).unwrap_or_else(|| root.join("advisories"));
@@ -458,6 +476,255 @@ pub(super) async fn prune(args: &Args, p: &Prune) -> crate::Result<()> {
     }
     if p.cargo {
         remove(&makefile_dir("CARGO_HOME", &root)).await?;
+    }
+    Ok(())
+}
+
+#[derive(clap::Args, Debug)]
+pub struct CheckLicenses {
+    /// Pass even when the check fails (`BUILDSYS_ALLOW_FAILED_LICENSE_CHECK`).
+    #[arg(long)]
+    pub allow_failure: bool,
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum BootConfig {
+    /// Apply `bootconfig-input` to `bootconfig.data`, creating it if needed (`boot-config`).
+    Create,
+    /// List the boot configuration in `bootconfig.data` (`validate-boot-config`).
+    Validate,
+}
+
+#[derive(clap::Subcommand, Debug)]
+pub enum Sbkeys {
+    /// Check the Secure Boot signing profile, and generate local keys when there is none
+    /// (`build-sbkeys`).
+    Generate(SbkeysGenerate),
+}
+
+#[derive(clap::Args, Debug)]
+pub struct SbkeysGenerate {
+    /// The profile under `<project>/sbkeys/` (`BUILDSYS_SBKEYS_PROFILE`).
+    #[arg(long, default_value = crate::secrets::DEFAULT_SBKEYS_PROFILE)]
+    pub profile: String,
+    /// The variant whose image format the profile must sign (`BUILDSYS_VARIANT`); defaults to
+    /// UKI when every variant of the project boots a UKI.
+    #[arg(long)]
+    pub variant: Option<String>,
+}
+
+/// Builds the transform at `at` and copies its `output/` into `dest`.
+async fn run_task(
+    args: &Args,
+    at: &str,
+    extra: Vec<(String, String)>,
+    missing: impl FnOnce() -> String,
+    dest: &Path,
+) -> crate::Result<()> {
+    let (ctx, _) = create_context(args, at, extra, LockMode::Locked).await?;
+    let addr = super::parse_addr(at)?;
+    if ctx.get_transform(&addr).is_none() {
+        return Err(failed(missing()));
+    }
+    ctx.run(&addr)
+        .await
+        .map_err(Box::new)
+        .map_err(|source| Error::Edo { source })?;
+    super::export::unpack_stored(&ctx, at, dest).await
+}
+
+pub(super) async fn check_licenses(args: &Args, c: &CheckLicenses) -> crate::Result<()> {
+    let extra = if c.allow_failure {
+        vec![(
+            crate::lower::ARG_ALLOW_FAILED_LICENSE_CHECK.to_string(),
+            "true".to_string(),
+        )]
+    } else {
+        Vec::new()
+    };
+    let out = tempfile::tempdir().map_err(failed)?;
+    run_task(
+        args,
+        crate::lower::CHECK_LICENSES,
+        extra,
+        || "the project has no `sources/` workspace with a Cargo.toml to check".to_string(),
+        out.path(),
+    )
+    .await?;
+    if out.path().join(crate::lower::LICENSE_CHECK_FAILED).exists() {
+        super::warn(&["License check failed; continuing because --allow-failure is set".into()]);
+    } else {
+        println!("License check passed");
+    }
+    Ok(())
+}
+
+pub(super) async fn boot_config(args: &Args, b: &BootConfig) -> crate::Result<()> {
+    use crate::lower::{BOOT_CONFIG, BOOT_CONFIG_CREATE, BOOT_CONFIG_INPUT, BOOT_CONFIG_VALIDATE};
+    let root = args.root()?;
+    let (input, config) = (root.join(BOOT_CONFIG_INPUT), root.join(BOOT_CONFIG));
+    let out = tempfile::tempdir().map_err(failed)?;
+    match b {
+        BootConfig::Create => {
+            if !non_empty(&input) {
+                return Err(failed(format!(
+                    "No boot configuration file exists, please create one at {}",
+                    input.display()
+                )));
+            }
+            if non_empty(&config) {
+                println!(
+                    "Boot config exists at '{}', updating it with input {}",
+                    config.display(),
+                    input.display()
+                );
+            } else {
+                println!("Creating a new boot config from input {}", input.display());
+            }
+            let missing = || format!("{} has no input", input.display());
+            run_task(args, BOOT_CONFIG_CREATE, Vec::new(), missing, out.path()).await?;
+            let built = out.path().join(BOOT_CONFIG);
+            std::fs::copy(&built, &config)
+                .map_err(|e| failed(format!("failed to write {}: {e}", config.display())))?;
+            println!(
+                "Boot configuration initrd may be found at {}",
+                config.display()
+            );
+        }
+        BootConfig::Validate => {
+            let missing = || format!("there is no boot config at {}", config.display());
+            if !non_empty(&config) {
+                return Err(failed(missing()));
+            }
+            run_task(args, BOOT_CONFIG_VALIDATE, Vec::new(), missing, out.path()).await?;
+            let list = out.path().join(format!("{BOOT_CONFIG}.list"));
+            print!(
+                "{}",
+                std::fs::read_to_string(&list)
+                    .map_err(|e| failed(format!("{}: {e}", list.display())))?
+            );
+        }
+    }
+    Ok(())
+}
+
+fn non_empty(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .map(|m| m.len() > 0)
+        .unwrap_or(false)
+}
+
+/// What a Secure Boot signing profile holds, as `build-sbkeys` checks it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Profile {
+    Complete,
+    /// Some files, but not all; this many are missing.
+    Incomplete(usize),
+    Missing,
+}
+
+/// Checks the profile in `dir` for every file signing needs: a local key pair (or a KMS config)
+/// and the certificates and EFI variables, which differ for UKI images.
+pub fn check_profile(dir: &Path, uki: bool) -> Profile {
+    let has = |f: &str| non_empty(&dir.join(f));
+    let signing = has("kms-sign.json")
+        || if uki {
+            has("uki-sign.key") && has("uki-sign.crt")
+        } else {
+            [
+                "shim-sign.key",
+                "shim-sign.crt",
+                "code-sign.key",
+                "code-sign.crt",
+            ]
+            .iter()
+            .all(|f| has(f))
+        };
+    let required: &[&str] = if uki {
+        &[
+            "PK.crt",
+            "KEK.crt",
+            "db.crt",
+            "efi-vars.json",
+            "efi-vars.aws",
+        ]
+    } else {
+        &[
+            "PK.crt",
+            "KEK.crt",
+            "db.crt",
+            "vendor.crt",
+            "config-sign.key",
+            "efi-vars.json",
+            "efi-vars.aws",
+        ]
+    };
+    let expected = 1 + required.len();
+    let found = usize::from(signing) + required.iter().filter(|f| has(f)).count();
+    match found {
+        f if f == expected => Profile::Complete,
+        0 => Profile::Missing,
+        f => Profile::Incomplete(expected - f),
+    }
+}
+
+/// Generates local keys with the project's `sbkeys/generate-local-sbkeys`, which drives docker
+/// itself: the one host command that runs a subprocess (docs/pint/10).
+pub(super) async fn sbkeys(args: &Args, s: &Sbkeys) -> crate::Result<()> {
+    let Sbkeys::Generate(g) = s;
+    let model = artifacts::load(args)?;
+    let root = &model.root;
+    let profile = root.join("sbkeys").join(&g.profile);
+    let is_uki = |v: &crate::model::Variant| {
+        matches!(
+            v.manifest.image_format,
+            Some(buildsys::manifest::ImageFormat::Uki)
+        )
+    };
+    let uki = match &g.variant {
+        Some(name) => is_uki(
+            model
+                .variants
+                .get(name.as_str())
+                .ok_or_else(|| Error::Unknown {
+                    what: "variant".to_string(),
+                    name: name.clone(),
+                })?,
+        ),
+        None => !model.variants.is_empty() && model.variants.values().all(is_uki),
+    };
+    match check_profile(&profile, uki) {
+        Profile::Complete => return Ok(()),
+        Profile::Incomplete(missing) => {
+            return Err(failed(format!(
+                "Incomplete Secure Boot signing profile found in {}.\nMissing {missing} files.",
+                profile.display()
+            )));
+        }
+        Profile::Missing => {}
+    }
+    eprintln!(
+        "No Secure Boot signing profile found in {}.",
+        profile.display()
+    );
+    eprintln!("Generating local keys.");
+    let sdk = (model.lock.as_ref())
+        .and_then(|lock| lock.images.get(&crate::lower::sdk_addr(&model)))
+        .map(|image| image.uri.clone())
+        .ok_or_else(|| failed("the SDK is not resolved; run `pint update` first"))?;
+    std::fs::create_dir_all(&profile)
+        .map_err(|e| failed(format!("failed to create {}: {e}", profile.display())))?;
+    let script = root.join("sbkeys").join("generate-local-sbkeys");
+    let status = tokio::process::Command::new(&script)
+        .arg("--sdk-image")
+        .arg(&sdk)
+        .arg("--output-dir")
+        .arg(&profile)
+        .status()
+        .await
+        .map_err(|e| failed(format!("failed to run {}: {e}", script.display())))?;
+    if !status.success() {
+        return Err(failed(format!("{} failed ({status})", script.display())));
     }
     Ok(())
 }
@@ -637,6 +904,113 @@ mod test {
             .split(':')
             .map(|d| Path::new(d).join("rpmspec"))
             .find(|p| p.exists())
+    }
+
+    /// The profile check counts files as `build-sbkeys` does.
+    #[test]
+    fn checks_sbkeys_profiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        let write = |names: &[&str]| {
+            for n in names {
+                std::fs::write(p.join(n), "x").unwrap();
+            }
+        };
+        assert_eq!(check_profile(p, false), Profile::Missing);
+        write(&["PK.crt", "KEK.crt"]);
+        assert_eq!(check_profile(p, false), Profile::Incomplete(6));
+        write(&[
+            "db.crt",
+            "vendor.crt",
+            "config-sign.key",
+            "efi-vars.json",
+            "efi-vars.aws",
+        ]);
+        assert_eq!(check_profile(p, false), Profile::Incomplete(1));
+        // A UKI profile needs no vendor.crt or config-sign.key, only a signing identity.
+        assert_eq!(check_profile(p, true), Profile::Incomplete(1));
+        write(&["kms-sign.json"]);
+        assert_eq!(check_profile(p, false), Profile::Complete);
+        assert_eq!(check_profile(p, true), Profile::Complete);
+        // An empty file does not count, as `[ -s ]` does not.
+        std::fs::write(p.join("efi-vars.aws"), "").unwrap();
+        assert_eq!(check_profile(p, true), Profile::Incomplete(1));
+    }
+
+    /// The SDK tasks are lowered when the project has their inputs.
+    #[test]
+    fn lowers_sdk_tasks() {
+        use crate::lower::{
+            BOOT_CONFIG_CREATE, BOOT_CONFIG_VALIDATE, CHECK_LICENSES, Options, to_edo_with,
+        };
+        let lower = |root: &Path| {
+            let model = crate::load::load(root, &Default::default()).unwrap().model;
+            let schema = to_edo_with(&model, &Options::new(&model, &Default::default())).unwrap();
+            schema
+                .transforms()
+                .iter()
+                .map(|(addr, e)| (addr.to_string(), e.clone()))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        // project1's packages build from `sources/`; local-kit's don't.
+        let (_dir, root) = crate::test_util::project_copy("project1");
+        let transforms = lower(&root);
+        let licenses = &transforms[CHECK_LICENSES];
+        assert_eq!(licenses.kind, "sdk-task");
+        assert_eq!(
+            licenses.environment.as_ref().map(|a| a.to_string()),
+            Some(crate::lower::SDK_ISOLATED.to_string())
+        );
+        assert_eq!(licenses.config["script"], "check-licenses");
+        assert!(
+            licenses.config["stage"]
+                .as_object()
+                .unwrap()
+                .contains_key(crate::lower::SOURCES_VENDOR)
+        );
+        // Its Go module is vendored into storage, and overlaid on `sources/` for the packages
+        // that build from it (`fetch-vendored`).
+        let go = &transforms[crate::lower::SOURCES_GO_VENDOR];
+        assert_eq!(go.kind, "sdk-task");
+        assert_eq!(
+            go.environment.as_ref().map(|a| a.to_string()),
+            Some(crate::lower::SDK_OPEN.to_string())
+        );
+        assert_eq!(go.config["script"], "vendor-go-sources");
+        assert_eq!(go.config["args"][2], "hello-go");
+        let using: Vec<&str> = (transforms.iter())
+            .filter(|(_, e)| e.kind == "rpm" && e.config.contains_key("go-vendored"))
+            .map(|(addr, _)| addr.as_str())
+            .collect();
+        assert!(!using.is_empty());
+
+        // local-kit's `sources/` is a Cargo workspace that no package builds from: its licenses
+        // are still checked, as the `check-licenses` task checks them, but nothing is vendored
+        // for Go.
+        let (_dir, root) = crate::test_util::project_copy("local-kit");
+        let transforms = lower(&root);
+        assert!(transforms.contains_key(CHECK_LICENSES));
+        assert!(transforms.contains_key(crate::lower::SOURCES_VENDOR));
+        assert!(!transforms.contains_key(crate::lower::SOURCES_GO_VENDOR));
+        assert!(!transforms.contains_key(BOOT_CONFIG_CREATE));
+        assert!(!transforms.contains_key(BOOT_CONFIG_VALIDATE));
+
+        std::fs::write(root.join("bootconfig-input"), "kernel.x = 1\n").unwrap();
+        let transforms = lower(&root);
+        assert_eq!(
+            transforms[BOOT_CONFIG_CREATE].config["args"],
+            serde_json::json!([
+                "create",
+                "--input={home}/inputs/bootconfig-input",
+                "--config={home}/output/bootconfig.data"
+            ])
+        );
+        assert!(!transforms.contains_key(BOOT_CONFIG_VALIDATE));
+        std::fs::write(root.join("bootconfig.data"), "initrd").unwrap();
+        let transforms = lower(&root);
+        let create = &transforms[BOOT_CONFIG_CREATE].config["args"];
+        assert_eq!(create[3], "--base={home}/inputs/bootconfig.data");
+        assert!(transforms.contains_key(BOOT_CONFIG_VALIDATE));
     }
 
     #[test]

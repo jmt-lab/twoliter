@@ -420,6 +420,13 @@ async fn transform_id(ctx: &Context, at: &str) -> crate::Result<Id> {
         })?)
 }
 
+/// Unpacks the stored artifact of `at` into `dest`.
+pub(super) async fn unpack_stored(ctx: &Context, at: &str, dest: &Path) -> crate::Result<()> {
+    let what = format!("the output of {at}");
+    let id = stored(ctx, at, &what).await?;
+    unpack(ctx, &id, &what, dest).await
+}
+
 /// Whether the artifact of `at` is in storage.
 pub async fn is_built(ctx: &Context, at: &str) -> crate::Result<bool> {
     let id = transform_id(ctx, at).await?;

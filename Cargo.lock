@@ -4683,6 +4683,7 @@ dependencies = [
  "pubsys-config",
  "pubsys-setup",
  "rcgen",
+ "regex",
  "reprosys",
  "semver",
  "serde",

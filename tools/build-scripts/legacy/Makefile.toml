@@ -804,8 +804,9 @@ docker run --rm \
    --security-opt="label=disable" \
    -v "${BOOT_CONFIG_INPUT}":/tmp/bootconfig-input \
    -v "${boot_config}":/tmp/bootconfig.data \
+   -v "${TWOLITER_TOOLS_DIR}/boot-config":/tmp/boot-config \
    "${TLPRIVATE_SDK_IMAGE}" \
-   bootconfig -a /tmp/bootconfig-input /tmp/bootconfig.data
+   bash /tmp/boot-config create --input=/tmp/bootconfig-input --config=/tmp/bootconfig.data
 
 if [ -e "${boot_config_tmp}" ] ; then
    mv "${boot_config_tmp}" "${BOOT_CONFIG}"
@@ -824,8 +825,9 @@ docker run --rm \
    --user "$(id -u):$(id -g)" \
    --security-opt="label=disable" \
    -v "${BOOT_CONFIG}":/tmp/bootconfig.data \
+   -v "${TWOLITER_TOOLS_DIR}/boot-config":/tmp/boot-config \
    "${TLPRIVATE_SDK_IMAGE}" \
-   bootconfig -l /tmp/bootconfig.data
+   bash /tmp/boot-config validate --config=/tmp/bootconfig.data
 '''
 ]
 
@@ -1026,9 +1028,6 @@ find "${BUILDSYS_IMAGES_DIR}" -mindepth 2 -maxdepth 2 -type d \
 dependencies = ["fetch"]
 script = [
 '''
-run_cargo_deny="
-(cd /tmp/sources && cargo deny --all-features check --disable-fetch licenses bans sources)
-"
 set +e
 docker run --rm \
   --network=none \
@@ -1038,8 +1037,9 @@ docker run --rm \
   -v "${CARGO_HOME}/twoliter_cargo_config.toml":/tmp/.cargo/config.toml \
   -v "${CARGO_HOME}/vendor":/tmp/.cargo/vendor \
   -v "${BUILDSYS_ROOT_DIR}/sources":/tmp/sources \
+  -v "${TWOLITER_TOOLS_DIR}/check-licenses":/tmp/check-licenses \
   "${TLPRIVATE_SDK_IMAGE}" \
-  bash -c "${run_cargo_deny}"
+  bash /tmp/check-licenses --sources-dir=/tmp/sources
 [ "${?}" -eq 0 ] || [ "${BUILDSYS_ALLOW_FAILED_LICENSE_CHECK}" = "true" ]
 '''
 ]

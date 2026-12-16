@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+#
+# Create, update, or list a Boot Configuration initrd with `bootconfig`. Runs in the SDK.
+#
+#   boot-config create --input=FILE --config=FILE [--base=FILE]
+#       Applies the boot configuration in FILE to the initrd at --config, which is updated if
+#       it exists and created otherwise (`bootconfig -a`). With --base, the initrd starts as a
+#       copy of that one.
+#   boot-config validate --config=FILE [--list-output=FILE]
+#       Lists the boot configuration in the initrd (`bootconfig -l`), also into --list-output.
+set -eu -o pipefail
+
+COMMAND="${1:-}"
+shift || true
+INPUT=""
+CONFIG=""
+BASE=""
+LIST_OUTPUT=""
+for opt in "$@"; do
+   optarg="$(expr "${opt}" : '[^=]*=\(.*\)')"
+   case "${opt}" in
+      --input=*) INPUT="${optarg}" ;;
+      --config=*) CONFIG="${optarg}" ;;
+      --base=*) BASE="${optarg}" ;;
+      --list-output=*) LIST_OUTPUT="${optarg}" ;;
+      *) echo "boot-config: unknown option ${opt}" >&2; exit 2 ;;
+   esac
+done
+
+if [ -z "${CONFIG}" ]; then
+   echo "boot-config: --config is required" >&2
+   exit 2
+fi
+
+case "${COMMAND}" in
+   create)
+      if [ -z "${INPUT}" ]; then
+         echo "boot-config: --input is required" >&2
+         exit 2
+      fi
+      if [ -n "${BASE}" ]; then
+         cp "${BASE}" "${CONFIG}"
+      elif [ ! -e "${CONFIG}" ]; then
+         # `bootconfig -a` opens the initrd without creating it.
+         : > "${CONFIG}"
+      fi
+      bootconfig -a "${INPUT}" "${CONFIG}"
+      ;;
+   validate)
+      if [ -n "${LIST_OUTPUT}" ]; then
+         bootconfig -l "${CONFIG}" | tee "${LIST_OUTPUT}"
+      else
+         bootconfig -l "${CONFIG}"
+      fi
+      ;;
+   *)
+      echo "boot-config: expected 'create' or 'validate', got '${COMMAND}'" >&2
+      exit 2
+      ;;
+esac

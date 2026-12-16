@@ -76,6 +76,12 @@ pub enum Command {
     /// Run project checks.
     #[command(subcommand)]
     Check(Check),
+    /// Create or validate the Boot Configuration initrd, `bootconfig.data`.
+    #[command(subcommand)]
+    BootConfig(host::BootConfig),
+    /// Manage Secure Boot signing profiles.
+    #[command(subcommand)]
+    Sbkeys(host::Sbkeys),
     /// Remove stale artifacts from edo storage, and optionally twoliter's build outputs.
     Prune(host::Prune),
     /// Run a multicall tool, as if invoked through a `<name> -> pint` symlink.
@@ -145,7 +151,12 @@ pub struct RepackTarget {
 #[derive(Parser, Debug)]
 pub struct Fetch {
     /// The address to fetch, e.g. `//packages/kernel-6.1`.
-    pub addr: String,
+    #[arg(required_unless_present = "vendored")]
+    pub addr: Option<String>,
+    /// Also vendor the crates and Go modules of `sources/` into storage, so builds need no
+    /// network for them (`fetch-vendored`).
+    #[arg(long)]
+    pub vendored: bool,
     /// An edo argument, `KEY=VALUE`. Repeatable.
     #[arg(long = "arg", short = 'a', value_parser = parse_key_val)]
     pub args: Vec<(String, String)>,
@@ -155,6 +166,11 @@ pub struct Fetch {
 pub enum Check {
     /// Validate the security advisories against the package specs; needs `rpmspec`.
     Advisories(host::CheckAdvisories),
+    /// Check the licenses, bans, and sources of the `sources/` crates with `cargo deny`, in the
+    /// SDK.
+    Licenses(host::CheckLicenses),
+    /// Check that `Release.toml`'s migrations and version transitions are consistent.
+    Migrations,
 }
 
 #[derive(Subcommand, Debug)]
@@ -324,12 +340,26 @@ async fn run_command(args: &Args) -> crate::Result<()> {
             export::export(&ctx, &model, &e.target, &layout).await?;
         }
         Command::Fetch(fetch) => {
+            let label = fetch.addr.as_deref().unwrap_or("<vendored>");
             let (ctx, _) =
-                create_context(args, &fetch.addr, fetch.args.clone(), LockMode::Locked).await?;
-            ctx.fetch(&parse_addr(&fetch.addr)?)
-                .await
-                .map_err(Box::new)
-                .context(EdoSnafu)?;
+                create_context(args, label, fetch.args.clone(), LockMode::Locked).await?;
+            if let Some(at) = &fetch.addr {
+                ctx.fetch(&parse_addr(at)?)
+                    .await
+                    .map_err(Box::new)
+                    .context(EdoSnafu)?;
+            }
+            if fetch.vendored {
+                for at in [
+                    crate::lower::SOURCES_VENDOR,
+                    crate::lower::SOURCES_GO_VENDOR,
+                ] {
+                    let addr = parse_addr(at)?;
+                    if ctx.get_transform(&addr).is_some() {
+                        ctx.run(&addr).await.map_err(Box::new).context(EdoSnafu)?;
+                    }
+                }
+            }
         }
         Command::Update => match crate::load::probe(&args.root()?)? {
             SchemaVersion::V3 => {
@@ -374,6 +404,10 @@ async fn run_command(args: &Args) -> crate::Result<()> {
         Command::PredictPcrs(p) => host::predict_pcrs(args, p).await?,
         Command::Repro(r) => host::repro(args, r).await?,
         Command::Check(Check::Advisories(c)) => host::check_advisories(args, c)?,
+        Command::Check(Check::Licenses(c)) => host::check_licenses(args, c).await?,
+        Command::Check(Check::Migrations) => host::check_migrations(args)?,
+        Command::BootConfig(b) => host::boot_config(args, b).await?,
+        Command::Sbkeys(s) => host::sbkeys(args, s).await?,
         Command::Prune(p) => host::prune(args, p).await?,
         Command::Tool(_) => unreachable!("handled before the runtime starts"),
     }
@@ -712,5 +746,10 @@ mod test {
         assert_eq!(repack.target.name, "aws-dev");
         assert_eq!(repack.target.args.len(), 1);
         assert!(Args::try_parse_from(["pint", "fetch", "//x", "-a", "novalue"]).is_err());
+        assert!(Args::try_parse_from(["pint", "fetch"]).is_err());
+        let Command::Fetch(fetch) = parse(&["fetch", "--vendored"]).command else {
+            panic!("expected fetch");
+        };
+        assert!(fetch.vendored && fetch.addr.is_none());
     }
 }

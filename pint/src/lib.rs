@@ -5,6 +5,7 @@
 //! * [`lower`]: lowering the model to an edo schema
 //! * [`tools`]: the multicall tool table and container staging
 
+pub mod check;
 pub mod cli;
 pub mod error;
 #[doc(hidden)]
@@ -93,6 +94,14 @@ pub fn register(ctx: &Context) {
         Arc::new(async |element, ctx| {
             Ok(Transform::new(
                 transform::variant::repack::RepackTransform::new(&element, &ctx).await?,
+            ))
+        }),
+    );
+    registry.register_transform(
+        "sdk-task",
+        Arc::new(async |element, ctx| {
+            Ok(Transform::new(
+                transform::sdk_task::SdkTaskTransform::new(&element, &ctx).await?,
             ))
         }),
     );

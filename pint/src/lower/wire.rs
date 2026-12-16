@@ -39,6 +39,10 @@ pub struct RpmConfig {
     pub external_kits: Vec<KitDep>,
     /// The `cargo-vendor` transform of the `sources/` workspace.
     pub vendored: Option<String>,
+    /// The `go-vendor` transform of the Go modules in `sources/`, overlaid on it, as
+    /// twoliter's `fetch-vendored` writes their `vendor/` directories into it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub go_vendored: Option<String>,
     /// The `bundle-modules` transforms of the package's external files.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bundles: Vec<String>,

@@ -16,6 +16,7 @@
 //! | `build/external-kits/<v>/<k>/<arch>/` | external kits (`--external-kits-dir`) |
 //! | `builder/rpmbuild/BUILD/sources/` | the project's `sources/` tree, for source groups |
 //! | `builder/rpmbuild/.cargo/` | the vendored crates of `sources/` |
+//! | `builder/rpmbuild/BUILD/sources/<m>/vendor/` | the vendored Go modules of `sources/` |
 //! | `output/<p>/` | the built RPMs |
 
 use super::{
@@ -66,6 +67,7 @@ pub struct RpmTransform {
     depends: Vec<Addr>,
     local_kits: Vec<Addr>,
     vendored: Option<Addr>,
+    go_vendored: Option<Addr>,
     bundles: Vec<Addr>,
 }
 
@@ -92,6 +94,7 @@ impl FromElement for RpmTransform {
             depends: addrs(&cfg.depends)?,
             local_kits: addrs(&cfg.local_kits)?,
             vendored: cfg.vendored.as_deref().map(addr).transpose()?,
+            go_vendored: cfg.go_vendored.as_deref().map(addr).transpose()?,
             bundles: cfg.bundles.iter().map(|a| addr(a)).collect::<Result<_>>()?,
             cfg,
         })
@@ -122,6 +125,7 @@ impl RpmTransform {
             .iter()
             .chain(&self.local_kits)
             .chain(&self.vendored)
+            .chain(&self.go_vendored)
             .chain(&self.bundles)
             .cloned()
             .collect()
@@ -395,6 +399,12 @@ impl TransformImpl for RpmTransform {
         if let Some(vendored) = &self.vendored {
             for dep in transform_ids(ctx, &self.addr, std::slice::from_ref(vendored)).await? {
                 stage_id(ctx, env, dep, &rpmbuild).await?;
+            }
+        }
+        // Each module's `vendor/`, next to its `go.mod` in the sources tree.
+        if let Some(vendored) = &self.go_vendored {
+            for dep in transform_ids(ctx, &self.addr, std::slice::from_ref(vendored)).await? {
+                stage_id(ctx, env, dep, &rpmbuild.join("BUILD/sources")).await?;
             }
         }
         Ok(())

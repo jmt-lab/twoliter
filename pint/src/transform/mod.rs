@@ -13,6 +13,7 @@ pub mod bundle;
 mod contract;
 pub mod kit;
 pub mod rpm;
+pub mod sdk_task;
 pub mod variant;
 
 use build_scripts::Script;

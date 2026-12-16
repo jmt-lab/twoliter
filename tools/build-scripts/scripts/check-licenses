@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+#
+# Check the licenses, bans, and sources of the crates in the `sources/` workspace with
+# cargo-deny, without network access, against the crates vendored in CARGO_HOME. Runs in the
+# SDK.
+#
+#   check-licenses --sources-dir=DIR [--allow-failure] [--failure-marker=FILE]
+#
+# With --allow-failure (BUILDSYS_ALLOW_FAILED_LICENSE_CHECK), a failed check is reported and
+# exits 0, after creating --failure-marker if it is given.
+set -u -o pipefail
+
+SOURCES_DIR=""
+ALLOW_FAILURE="false"
+FAILURE_MARKER=""
+for opt in "$@"; do
+   optarg="$(expr "${opt}" : '[^=]*=\(.*\)')"
+   case "${opt}" in
+      --sources-dir=*) SOURCES_DIR="${optarg}" ;;
+      --allow-failure) ALLOW_FAILURE="true" ;;
+      --failure-marker=*) FAILURE_MARKER="${optarg}" ;;
+      *) echo "check-licenses: unknown option ${opt}" >&2; exit 2 ;;
+   esac
+done
+
+if [ -z "${SOURCES_DIR}" ]; then
+   echo "check-licenses: --sources-dir is required" >&2
+   exit 2
+fi
+
+cd "${SOURCES_DIR}" || exit 1
+if cargo deny --all-features check --disable-fetch licenses bans sources; then
+   exit 0
+fi
+if [ "${ALLOW_FAILURE}" = "true" ]; then
+   echo "check-licenses: the license check failed; continuing because failures are allowed" >&2
+   if [ -n "${FAILURE_MARKER}" ]; then
+      : > "${FAILURE_MARKER}" || exit 1
+   fi
+   exit 0
+fi
+exit 1

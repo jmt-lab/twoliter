@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+#
+# Vendor the Go modules of the `sources/` tree, as twoliter's `fetch-vendored` task does: `go
+# work vendor` in a module with a go.work, `go mod vendor` otherwise, with the SDK's `go-latest`
+# when it has one. Each module's `vendor/` is copied to the same path under --output-dir, so the
+# output overlays the tree; a module with no dependencies has no `vendor/` and is skipped. Runs
+# in the network-enabled SDK.
+#
+#   vendor-go-sources --sources-dir=DIR --output-dir=DIR MODULE...
+#
+# MODULE is a module directory relative to --sources-dir. GOPATH and GOCACHE in the environment
+# are the Go module and build caches.
+set -eu -o pipefail
+
+SOURCES_DIR=""
+OUTPUT_DIR=""
+MODULES=()
+for opt in "$@"; do
+   case "${opt}" in
+      --sources-dir=*) SOURCES_DIR="${opt#*=}" ;;
+      --output-dir=*) OUTPUT_DIR="${opt#*=}" ;;
+      -*) echo "vendor-go-sources: unknown option ${opt}" >&2; exit 2 ;;
+      *) MODULES+=("${opt}") ;;
+   esac
+done
+if [ -z "${SOURCES_DIR}" ] || [ -z "${OUTPUT_DIR}" ]; then
+   echo "vendor-go-sources: --sources-dir and --output-dir are required" >&2
+   exit 2
+fi
+
+GO="go"
+if command -v go-latest >/dev/null 2>&1; then
+   GO="go-latest"
+fi
+
+for module in "${MODULES[@]}"; do
+   (
+      cd "${SOURCES_DIR}/${module}"
+      "${GO}" list -mod=readonly ./... >/dev/null
+      if [ -f go.work ]; then
+         "${GO}" work vendor
+      else
+         "${GO}" mod vendor
+      fi
+   )
+   if [ -d "${SOURCES_DIR}/${module}/vendor" ]; then
+      mkdir -p "${OUTPUT_DIR}/${module}"
+      cp -a "${SOURCES_DIR}/${module}/vendor" "${OUTPUT_DIR}/${module}/"
+   fi
+done

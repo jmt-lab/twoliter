@@ -37,6 +37,7 @@ pubsys-setup = { version = "0.1", path = "../tools/pubsys-setup" }
 reprosys = { version = "0.1", path = "../tools/reprosys" }
 # The aws-lc-rs backend, which the workspace already builds; ring is not linked.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "zeroize"] }
+regex.workspace = true
 semver = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

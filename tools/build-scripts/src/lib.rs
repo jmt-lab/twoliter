@@ -47,6 +47,8 @@ script!(
     0o644
 );
 script!(MAKEFILE_TOML, "legacy", "Makefile.toml", 0o644);
+script!(BOOT_CONFIG, "scripts", "boot-config", 0o755);
+script!(CHECK_LICENSES, "scripts", "check-licenses", 0o755);
 script!(DOCKER_CARGO, "scripts", "docker-cargo", 0o755);
 script!(DOCKER_GO, "scripts", "docker-go", 0o755);
 script!(EIF2EIF, "scripts", "eif2eif", 0o755);
@@ -92,6 +94,7 @@ script!(
     0o755
 );
 script!(VENDOR_GO_MODULES, "scripts", "vendor-go-modules", 0o755);
+script!(VENDOR_GO_SOURCES, "scripts", "vendor-go-sources", 0o755);
 
 static ALL: &[Script] = &[
     BUILDER_GROUP_SPEC,
@@ -103,6 +106,8 @@ static ALL: &[Script] = &[
     BUILD_DOCKERFILE,
     BUILD_DOCKERFILE_DOCKERIGNORE,
     MAKEFILE_TOML,
+    BOOT_CONFIG,
+    CHECK_LICENSES,
     DOCKER_CARGO,
     DOCKER_GO,
     EIF2EIF,
@@ -133,6 +138,7 @@ static ALL: &[Script] = &[
     RPMBUILD_PREPARE,
     VENDOR_CARGO_MODULES,
     VENDOR_GO_MODULES,
+    VENDOR_GO_SOURCES,
 ];
 
 /// Every embedded script and asset, for bulk staging and fingerprinting.

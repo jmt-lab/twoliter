@@ -31,8 +31,26 @@ pub const SDK_OPEN: &str = "//sdk-open";
 pub const PROJECT_ROOT: &str = "project-root";
 /// The project's `sources/` tree, staged into packages that use source groups.
 pub const SOURCES: &str = "//sources";
+/// `pint check licenses`: `cargo deny` over the `sources/` workspace, in the SDK.
+pub const CHECK_LICENSES: &str = "//checks/licenses";
+/// The file in [`CHECK_LICENSES`]'s output when the check failed but failures were allowed.
+pub const LICENSE_CHECK_FAILED: &str = "license-check-failed";
+/// `pint boot-config create`: `bootconfig -a` of `bootconfig-input` into `bootconfig.data`.
+pub const BOOT_CONFIG_CREATE: &str = "//checks/boot-config";
+/// `pint boot-config validate`: `bootconfig -l` of `bootconfig.data`.
+pub const BOOT_CONFIG_VALIDATE: &str = "//checks/boot-config-validate";
+/// The context argument that lets `pint check licenses` pass when the check fails.
+pub const ARG_ALLOW_FAILED_LICENSE_CHECK: &str = "allow-failed-license-check";
+/// `BOOT_CONFIG_INPUT`, relative to the project.
+pub const BOOT_CONFIG_INPUT: &str = "bootconfig-input";
+/// `BOOT_CONFIG`, relative to the project.
+pub const BOOT_CONFIG: &str = "bootconfig.data";
+const BOOT_CONFIG_INPUT_SOURCE: &str = "//checks/bootconfig-input";
+const BOOT_CONFIG_SOURCE: &str = "//checks/bootconfig-data";
 /// `cargo vendor` of `sources/Cargo.toml`, staged next to [`SOURCES`].
 pub const SOURCES_VENDOR: &str = "//sources/vendor";
+/// The `sdk-task` transform vendoring the Go modules in `sources/`.
+pub const SOURCES_GO_VENDOR: &str = "//sources/go-vendor";
 
 /// Container settings matching `build.Dockerfile` builds; an `edo.toml` overlay can override
 /// them under `[config.container]`.
@@ -342,6 +360,7 @@ pub fn to_edo_with(model: &ProjectModel, options: &Options) -> Result<Schema> {
     for variant in model.variants.values() {
         lowering.variant(variant)?;
     }
+    lowering.checks()?;
 
     let cache_element = |at: &str, spec: &crate::model::CacheSpec| -> Result<Element> {
         Ok(Element::builder()
@@ -638,19 +657,187 @@ impl Lowering<'_> {
             .any(|p| !p.source_groups.is_empty())
     }
 
-    /// Whether the `sources/` tree is a Cargo workspace that needs vendoring.
+    /// Whether the `sources/` tree is a Cargo workspace.
+    fn has_sources_workspace(&self) -> bool {
+        (self.model.path(&self.model.layout.sources))
+            .join("Cargo.toml")
+            .is_file()
+    }
+
+    /// Whether packages build from the `sources/` Cargo workspace, which then needs vendoring.
     fn vendors_sources(&self) -> bool {
-        self.uses_sources()
-            && self
-                .model
-                .path(&self.model.layout.sources)
-                .join("Cargo.toml")
-                .is_file()
+        self.uses_sources() && self.has_sources_workspace()
+    }
+
+    /// A local source of the file `path`, staged at `out`.
+    fn file_source(&mut self, at: &str, path: &std::path::Path, out: &str) -> Result<()> {
+        self.sources.insert(
+            addr(at)?,
+            element(
+                at,
+                "local",
+                None,
+                None,
+                BTreeMap::from([
+                    ("path".to_string(), json!(path)),
+                    ("out".to_string(), json!(out)),
+                ]),
+            )?,
+        );
+        Ok(())
+    }
+
+    /// An `sdk-task` transform at `at`, in the SDK `environment`.
+    fn sdk_task(
+        &mut self,
+        at: &str,
+        environment: &str,
+        task: &crate::transform::sdk_task::SdkTaskConfig,
+        inputs: Vec<String>,
+    ) -> Result<()> {
+        let sdk = vec![sdk_addr(self.model)];
+        let sources = scopes(vec![("inputs", inputs), ("sdk", sdk)])?;
+        self.transforms.insert(
+            addr(at)?,
+            element(
+                at,
+                "sdk-task",
+                Some(environment),
+                Some(sources),
+                config(at, task)?,
+            )?,
+        );
+        Ok(())
+    }
+
+    /// The SDK tasks behind `pint check licenses` and `pint boot-config` (docs/pint/10), for
+    /// the projects that have their inputs.
+    fn checks(&mut self) -> Result<()> {
+        use crate::transform::sdk_task::SdkTaskConfig;
+        let s = |v: &str| v.to_string();
+        let isolated = self.sdk_isolated.clone();
+        // As the `check-licenses` task, whether or not any package builds from `sources/`.
+        if self.has_sources_workspace() {
+            let task = SdkTaskConfig {
+                script: s("check-licenses"),
+                args: vec![
+                    s("--sources-dir={home}/inputs/sources"),
+                    format!("--failure-marker={{home}}/output/{LICENSE_CHECK_FAILED}"),
+                ],
+                flags: BTreeMap::from([(s(ARG_ALLOW_FAILED_LICENSE_CHECK), s("--allow-failure"))]),
+                env: BTreeMap::from([(s("CARGO_HOME"), s("{home}/vendored/.cargo"))]),
+                stage: BTreeMap::from([(s(SOURCES_VENDOR), s("vendored"))]),
+            };
+            self.sdk_task(CHECK_LICENSES, &isolated, &task, vec![s(SOURCES)])?;
+        }
+        let input = self.model.root.join(BOOT_CONFIG_INPUT);
+        let data = self.model.root.join(BOOT_CONFIG);
+        if data.is_file() {
+            self.file_source(BOOT_CONFIG_SOURCE, &data, BOOT_CONFIG)?;
+            let task = SdkTaskConfig {
+                script: s("boot-config"),
+                args: vec![
+                    s("validate"),
+                    format!("--config={{home}}/inputs/{BOOT_CONFIG}"),
+                    format!("--list-output={{home}}/output/{BOOT_CONFIG}.list"),
+                ],
+                flags: BTreeMap::new(),
+                env: BTreeMap::new(),
+                stage: BTreeMap::new(),
+            };
+            self.sdk_task(
+                BOOT_CONFIG_VALIDATE,
+                &isolated,
+                &task,
+                vec![s(BOOT_CONFIG_SOURCE)],
+            )?;
+        }
+        if input.is_file() {
+            self.file_source(BOOT_CONFIG_INPUT_SOURCE, &input, BOOT_CONFIG_INPUT)?;
+            let mut inputs = vec![s(BOOT_CONFIG_INPUT_SOURCE)];
+            let mut args = vec![
+                s("create"),
+                format!("--input={{home}}/inputs/{BOOT_CONFIG_INPUT}"),
+                format!("--config={{home}}/output/{BOOT_CONFIG}"),
+            ];
+            // `bootconfig -a` updates an existing initrd, as `boot-config` does.
+            if data.is_file() {
+                inputs.push(s(BOOT_CONFIG_SOURCE));
+                args.push(format!("--base={{home}}/inputs/{BOOT_CONFIG}"));
+            }
+            let task = SdkTaskConfig {
+                script: s("boot-config"),
+                args,
+                flags: BTreeMap::new(),
+                env: BTreeMap::new(),
+                stage: BTreeMap::new(),
+            };
+            self.sdk_task(BOOT_CONFIG_CREATE, &isolated, &task, inputs)?;
+        }
+        Ok(())
+    }
+
+    /// The Go modules in `sources/`, as paths relative to it, found by their `go.mod` as
+    /// twoliter's `find_go_modules` finds them; `vendor/` and `target/` trees are skipped.
+    fn go_modules(&self) -> Vec<String> {
+        fn walk(root: &std::path::Path, dir: &std::path::Path, found: &mut Vec<String>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            let mut entries: Vec<_> = entries.filter_map(|e| e.ok()).collect();
+            entries.sort_by_key(|e| e.file_name());
+            for entry in entries {
+                let path = entry.path();
+                let name = entry.file_name();
+                if path.is_dir() {
+                    if !matches!(name.to_str(), Some("vendor" | "target" | ".git")) {
+                        walk(root, &path, found);
+                    }
+                } else if name == "go.mod"
+                    && let Ok(rel) = dir.strip_prefix(root)
+                    && !rel.as_os_str().is_empty()
+                {
+                    found.push(rel.display().to_string());
+                }
+            }
+        }
+        if !self.uses_sources() {
+            return Vec::new();
+        }
+        let root = self.model.path(&self.model.layout.sources);
+        let mut found = Vec::new();
+        walk(&root, &root, &mut found);
+        found
     }
 
     fn sources_tree(&mut self) -> Result<()> {
-        if !self.uses_sources() {
+        if !self.uses_sources() && !self.has_sources_workspace() {
             return Ok(());
+        }
+        let modules = self.go_modules();
+        if !modules.is_empty() {
+            // Not edo's `go-vendor`, which always runs `go mod vendor` and requires a `vendor/`
+            // from it: a module with a go.work needs `go work vendor`, and one with no
+            // dependencies has no `vendor/`.
+            let s = |v: &str| v.to_string();
+            let task = crate::transform::sdk_task::SdkTaskConfig {
+                script: s("vendor-go-sources"),
+                args: [
+                    s("--sources-dir={home}/inputs/sources"),
+                    s("--output-dir={home}/output"),
+                ]
+                .into_iter()
+                .chain(modules)
+                .collect(),
+                flags: BTreeMap::new(),
+                env: BTreeMap::from([
+                    (s("GOPATH"), s("{home}/go")),
+                    (s("GOCACHE"), s("/tmp/.cache")),
+                ]),
+                stage: BTreeMap::new(),
+            };
+            let open = self.sdk_open.clone();
+            self.sdk_task(SOURCES_GO_VENDOR, &open, &task, vec![s(SOURCES)])?;
         }
         let path = self.model.path(&self.model.layout.sources);
         self.sources.insert(
@@ -666,7 +853,7 @@ impl Lowering<'_> {
                 ]),
             )?,
         );
-        if self.vendors_sources() {
+        if self.has_sources_workspace() {
             self.transforms.insert(
                 addr(SOURCES_VENDOR)?,
                 element(
@@ -840,6 +1027,8 @@ impl Lowering<'_> {
             local_kits: self.local_kits(model.package_kits(pkg)),
             external_kits,
             vendored: (uses_sources && self.vendors_sources()).then(|| SOURCES_VENDOR.to_string()),
+            go_vendored: (uses_sources && !self.go_modules().is_empty())
+                .then(|| SOURCES_GO_VENDOR.to_string()),
             bundles,
         };
         let mut source_scopes = vec![
