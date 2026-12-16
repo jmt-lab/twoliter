@@ -76,6 +76,38 @@ fn event_log(args: &Args, storage: &Path) -> EventLog {
     }
 }
 
+fn verbosity(args: &Args) -> LogVerbosity {
+    if args.trace {
+        LogVerbosity::Trace
+    } else if args.debug {
+        LogVerbosity::Debug
+    } else {
+        LogVerbosity::Info
+    }
+}
+
+/// The edo storage directory `args` select for `model`.
+pub(super) fn storage(args: &Args, model: &ProjectModel) -> PathBuf {
+    args.storage
+        .clone()
+        .unwrap_or_else(|| default_storage(model))
+}
+
+/// Installs the logging a context would, for host commands that need no context. The `log`
+/// records of the libraries they call (pubsys, pubsys-setup) go to it too.
+pub(super) async fn init_logging(args: &Args, model: &ProjectModel) -> crate::Result<()> {
+    let storage = storage(args, model);
+    edo::context::LogManager::init(
+        storage.join("logs"),
+        verbosity(args),
+        event_log(args, &storage),
+    )
+    .await
+    .map_err(Box::new)
+    .context(EdoSnafu)?;
+    Ok(())
+}
+
 /// Creates the edo context for building `target`, with pint's components registered and the
 /// project loaded under the lock `mode`: `Locked` for builds, `Update` for `pint update`.
 pub(super) async fn create_context(
@@ -89,17 +121,8 @@ pub(super) async fn create_context(
         schema,
         warnings,
     } = schema(args, mode != LockMode::Update, &extra)?;
-    let storage = args
-        .storage
-        .clone()
-        .unwrap_or_else(|| default_storage(&model));
-    let verbosity = if args.trace {
-        LogVerbosity::Trace
-    } else if args.debug {
-        LogVerbosity::Debug
-    } else {
-        LogVerbosity::Info
-    };
+    let storage = storage(args, &model);
+    let verbosity = verbosity(args);
     let variables = variables(args, extra, &model.root);
     let ctx = Context::init(
         Some(storage.clone()),

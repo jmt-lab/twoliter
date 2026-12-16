@@ -1,7 +1,9 @@
 //! The `pint` command line.
 
+pub mod artifacts;
 mod context;
 pub mod export;
+pub mod publish;
 
 use crate::load::{LoadOptions, SchemaVersion, load};
 use crate::model::ValidateOptions;
@@ -63,6 +65,8 @@ pub enum Command {
     /// Print the project model or the edo schema it lowers to.
     #[command(subcommand)]
     Debug(Debug),
+    /// Publish builds: TUF repos, AMIs, SSM parameters, OVAs, and kits.
+    Publish(Box<publish::Publish>),
     /// Run a multicall tool, as if invoked through a `<name> -> pint` symlink.
     #[command(hide = true)]
     Tool(Tool),
@@ -271,7 +275,8 @@ async fn run_command(args: &Args) -> crate::Result<()> {
                     .context(EdoSnafu)?;
             }
             if build.legacy_layout {
-                export::export(&ctx, &model, &build.target).await?;
+                let layout = export::LegacyLayout::new(&model.root);
+                export::export(&ctx, &model, &build.target, &layout).await?;
             }
         }
         Command::Export(e) => {
@@ -285,7 +290,8 @@ async fn run_command(args: &Args) -> crate::Result<()> {
                 LockMode::Locked,
             )
             .await?;
-            export::export(&ctx, &model, &e.target).await?;
+            let layout = export::LegacyLayout::new(&model.root);
+            export::export(&ctx, &model, &e.target, &layout).await?;
         }
         Command::Fetch(fetch) => {
             let (ctx, _) =
@@ -334,6 +340,7 @@ async fn run_command(args: &Args) -> crate::Result<()> {
                 }
             }
         }
+        Command::Publish(p) => publish::run(args, p).await?,
         Command::Tool(_) => unreachable!("handled before the runtime starts"),
     }
     Ok(())

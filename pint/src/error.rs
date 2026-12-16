@@ -24,6 +24,9 @@ pub enum Error {
 
     #[snafu(transparent)]
     Migrate { source: crate::migrate::Error },
+
+    #[snafu(transparent)]
+    Publish { source: crate::publish::Error },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

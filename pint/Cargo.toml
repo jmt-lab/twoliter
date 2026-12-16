@@ -31,6 +31,7 @@ ocilot = "0.4"
 pcrsys = { version = "0.1", path = "../tools/pcrsys" }
 pubsys = { version = "0.1", path = "../tools/pubsys", default-features = false }
 pubsys-config = { version = "0.1", path = "../tools/pubsys-config" }
+pubsys-setup = { version = "0.1", path = "../tools/pubsys-setup" }
 reprosys = { version = "0.1", path = "../tools/reprosys" }
 # The aws-lc-rs backend, which the workspace already builds; ring is not linked.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "zeroize"] }

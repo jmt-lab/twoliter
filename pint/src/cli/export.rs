@@ -25,6 +25,8 @@ pub const PACKAGES_DIR: &str = "BUILDSYS_PACKAGES_DIR";
 pub const KITS_DIR: &str = "BUILDSYS_KITS_DIR";
 pub const IMAGES_DIR: &str = "BUILDSYS_IMAGES_DIR";
 pub const EXTERNAL_KITS_DIR: &str = "BUILDSYS_EXTERNAL_KITS_DIR";
+/// The `Makefile.toml` variable of the directory the others are in.
+pub const BUILD_DIR: &str = "BUILDSYS_BUILD_DIR";
 
 /// The name of the link to the newest images of a variant, as `Makefile.toml`'s `build-variant`
 /// task names it.
@@ -53,6 +55,28 @@ impl LegacyLayout {
             kits: dir(KITS_DIR),
             images: dir(IMAGES_DIR),
             external_kits: dir(EXTERNAL_KITS_DIR),
+        }
+    }
+
+    /// The layout [`new`](Self::new) names for `root`, moved from `root`'s build directory
+    /// into `dir`, to materialize artifacts outside the project.
+    pub fn under(root: &Path, dir: &Path) -> Self {
+        let layout = Self::new(root);
+        let build = PathBuf::from(
+            makefile::env(BUILD_DIR, root)
+                .unwrap_or_else(|| panic!("Makefile.toml defines {BUILD_DIR} statically")),
+        );
+        let rebase = |path: PathBuf| {
+            dir.join(
+                path.strip_prefix(&build)
+                    .expect("Makefile.toml's build directories are under BUILDSYS_BUILD_DIR"),
+            )
+        };
+        Self {
+            packages: rebase(layout.packages),
+            kits: rebase(layout.kits),
+            images: rebase(layout.images),
+            external_kits: rebase(layout.external_kits),
         }
     }
 
@@ -396,6 +420,12 @@ async fn transform_id(ctx: &Context, at: &str) -> crate::Result<Id> {
         })?)
 }
 
+/// Whether the artifact of `at` is in storage.
+pub async fn is_built(ctx: &Context, at: &str) -> crate::Result<bool> {
+    let id = transform_id(ctx, at).await?;
+    Ok(ctx.storage().safe_open(&id).await.is_ok())
+}
+
 /// The id of the artifact of `at`, `what`, which must be in storage.
 async fn stored(ctx: &Context, at: &str, what: &str) -> crate::Result<Id> {
     let id = transform_id(ctx, at).await?;
@@ -409,8 +439,112 @@ async fn stored(ctx: &Context, at: &str, what: &str) -> crate::Result<Id> {
     Ok(id)
 }
 
-/// Copies the artifacts of `target` from storage into `model`'s legacy layout. The build id
-/// comes from the context's arguments, as it did for the build.
+/// The stored images, migrations, and kmod kit of variant `name`, with what each one is.
+async fn variant_artifacts(ctx: &Context, name: &str) -> crate::Result<Vec<(Id, String)>> {
+    let mut artifacts = Vec::new();
+    for (at, what) in [
+        (variant_addr(name), "images"),
+        (variant_migrations_addr(name), "migrations"),
+        (variant_kmodkit_addr(name), "kmod kit"),
+    ] {
+        let what = format!("the {what} of variant `{name}`");
+        artifacts.push((stored(ctx, &at, &what).await?, what));
+    }
+    Ok(artifacts)
+}
+
+/// Writes the `artifacts` of variant `name` into its directory of `layout`, replacing an
+/// earlier export of the same version, and points `latest` at it. Returns the directory.
+async fn write_variant(
+    ctx: &Context,
+    model: &ProjectModel,
+    layout: &LegacyLayout,
+    name: &str,
+    artifacts: &[(Id, String)],
+) -> crate::Result<PathBuf> {
+    let arch = target_arch(ctx)?.to_string();
+    let (build_id, _) = crate::transform::build_id(ctx.args());
+    let version_full = format!("{}-{build_id}", model.release_version);
+    let dest = layout.variant_dir(&arch, name, &version_full);
+    clear(&dest).await?;
+    // Each artifact holds `<version-full>/`, as the scripts write their output; twoliter's
+    // `variant` stage merges the images, migrations, and kmod kit into it.
+    let parent = dest.parent().unwrap_or(&dest).to_path_buf();
+    for (id, what) in artifacts {
+        unpack(ctx, id, what, &parent).await?;
+    }
+    link_latest(&dest, &version_full).await?;
+    Ok(dest)
+}
+
+/// Copies the images, migrations, and kmod kit of the built variant `name` into `layout`, as
+/// `export` does for a variant but without its packages and kits. Returns the variant's
+/// directory, `BUILDSYS_VARIANT_DIR`.
+pub async fn export_variant(
+    ctx: &Context,
+    model: &ProjectModel,
+    name: &str,
+    layout: &LegacyLayout,
+) -> crate::Result<PathBuf> {
+    let artifacts = variant_artifacts(ctx, name).await?;
+    write_variant(ctx, model, layout, name, &artifacts).await
+}
+
+/// Copies the built local kit `name` into `layout`: its repository and the OCI archive of its
+/// image, as `export` does. Returns the kit's directory under `layout.kits`.
+pub async fn export_kit(
+    ctx: &Context,
+    model: &ProjectModel,
+    name: &KitName,
+    layout: &LegacyLayout,
+) -> crate::Result<PathBuf> {
+    let kit = model.kits.get(name).ok_or_else(|| Error::Unknown {
+        what: "local kit".to_string(),
+        name: name.to_string(),
+    })?;
+    let what = format!("kit `{name}`");
+    let id = stored(ctx, &kit_addr(&kit.vendor, &kit.name), &what).await?;
+    write_kit(ctx, model, layout, &kit.name, &id, &what).await?;
+    Ok(buildsys::layout::kit_dir(&layout.kits, &kit.name))
+}
+
+/// Writes the stored kit `id` and its OCI archive into `layout`.
+async fn write_kit(
+    ctx: &Context,
+    model: &ProjectModel,
+    layout: &LegacyLayout,
+    kit: &str,
+    id: &Id,
+    what: &str,
+) -> crate::Result<()> {
+    let target_arch = target_arch(ctx)?;
+    let arch = target_arch.to_string();
+    let (build_id, timestamp) = crate::transform::build_id(ctx.args());
+    let dest = layout.kit_dir(kit, &arch);
+    clear(&dest).await?;
+    unpack(ctx, id, what, &dest).await?;
+    export_kit_archive(
+        ctx,
+        model,
+        id,
+        (target_arch, &arch),
+        (&build_id, &timestamp),
+        what,
+        &dest,
+    )
+    .await
+}
+
+fn target_arch(ctx: &Context) -> crate::Result<SupportedArch> {
+    Ok(
+        crate::transform::target_arch(ctx.args()).map_err(|e| Error::Arch {
+            message: e.to_string(),
+        })?,
+    )
+}
+
+/// Copies the artifacts of `target` from storage into `layout`, normally `model`'s legacy
+/// layout. The build id comes from the context's arguments, as it did for the build.
 ///
 /// Every artifact is resolved and found in storage before anything is cleared, so an export
 /// that cannot run leaves what an earlier one wrote.
@@ -418,13 +552,10 @@ pub async fn export(
     ctx: &Context,
     model: &ProjectModel,
     target: &BuildTarget,
+    layout: &LegacyLayout,
 ) -> crate::Result<()> {
-    let layout = LegacyLayout::new(&model.root);
-    let target_arch = crate::transform::target_arch(ctx.args()).map_err(|e| Error::Arch {
-        message: e.to_string(),
-    })?;
-    let arch = target_arch.to_string();
-    let (build_id, timestamp) = crate::transform::build_id(ctx.args());
+    let arch = target_arch(ctx)?.to_string();
+    let (build_id, _) = crate::transform::build_id(ctx.args());
     let exports = exports(model, target);
 
     let package_addrs = package_addrs(model, &exports).map_err(|e| Error::Export {
@@ -445,16 +576,7 @@ pub async fn export(
     }
     let mut variant = None;
     if let Some(name) = &exports.variant {
-        let mut artifacts = Vec::new();
-        for (at, what) in [
-            (variant_addr(name), "images"),
-            (variant_migrations_addr(name), "migrations"),
-            (variant_kmodkit_addr(name), "kmod kit"),
-        ] {
-            let what = format!("the {what} of variant `{name}`");
-            artifacts.push((stored(ctx, &at, &what).await?, what));
-        }
-        variant = Some((name, artifacts));
+        variant = Some((name, variant_artifacts(ctx, name).await?));
     }
     let mut repack = None;
     if let Some(name) = &exports.repack {
@@ -472,31 +594,10 @@ pub async fn export(
         unpack(ctx, id, what, &layout.packages).await?;
     }
     for (kit, id, what) in &kits {
-        let dest = layout.kit_dir(&kit.name, &arch);
-        clear(&dest).await?;
-        unpack(ctx, id, what, &dest).await?;
-        export_kit_archive(
-            ctx,
-            model,
-            id,
-            (target_arch, &arch),
-            (&build_id, &timestamp),
-            what,
-            &dest,
-        )
-        .await?;
+        write_kit(ctx, model, layout, &kit.name, id, what).await?;
     }
     if let Some((name, artifacts)) = &variant {
-        let version_full = format!("{}-{build_id}", model.release_version);
-        let dest = layout.variant_dir(&arch, name, &version_full);
-        clear(&dest).await?;
-        // Each artifact holds `<version-full>/`, as the scripts write their output; twoliter's
-        // `variant` stage merges the images, migrations, and kmod kit into it.
-        let parent = dest.parent().unwrap_or(&dest).to_path_buf();
-        for (id, what) in artifacts {
-            unpack(ctx, id, what, &parent).await?;
-        }
-        link_latest(&dest, &version_full).await?;
+        write_variant(ctx, model, layout, name, artifacts).await?;
     }
     if let Some((name, id, what)) = &repack {
         let version_full = format!("{}-{build_id}", model.release_version);
@@ -506,7 +607,7 @@ pub async fn export(
         link_latest(&dest, &version_full).await?;
         return Ok(());
     }
-    export_external_kits(ctx, model, &layout, &arch).await
+    export_external_kits(ctx, model, layout, &arch).await
 }
 
 /// Replaces `dir` with the artifact `id`, as `imgrepack` empties the variant's directory before
@@ -791,7 +892,7 @@ mod test {
             std::fs::create_dir_all(dir).unwrap();
             std::fs::write(dir.join("old"), "old").unwrap();
         }
-        let err = export(&ctx, &model, &target).await.unwrap_err();
+        let err = export(&ctx, &model, &target, &layout).await.unwrap_err();
         assert!(err.to_string().contains("run `pint build` first"), "{err}");
         for dir in &outputs {
             assert!(dir.join("old").exists(), "{} was cleared", dir.display());
@@ -808,7 +909,7 @@ mod test {
             input_dir: None,
         });
         // It fails resolving the repack, which needs a signing profile the project lacks.
-        assert!(export(&ctx, &model, &repack).await.is_err());
+        assert!(export(&ctx, &model, &repack, &layout).await.is_err());
         assert!(earlier.join("old.img").exists());
     }
 

@@ -24,5 +24,8 @@ twoliter = { workspace = true }
 pint = { path = "../../pint", artifact = "bin:pint" }
 pint-diff = { path = "../pint-diff" }
 advisory-checker = { workspace = true }
+krane-bundle.workspace = true
+pubsys = { workspace = true }
+sha2.workspace = true
 which.workspace = true
 walkdir.workspace = true
