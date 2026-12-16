@@ -38,7 +38,6 @@ members = [
     "twoliter/src/tool-crates/pubsys",
     "twoliter/src/tool-crates/pubsys-setup",
     "twoliter/src/tool-crates/reprosys",
-    "twoliter/src/tool-crates/tuftool",
     "twoliter/src/tool-crates/ukisys",
     "twoliter/src/tool-crates/unplug",
     "twoliter/src/tool-crates/eif-builder",
@@ -101,7 +100,6 @@ twoliter-tool-pipesys = { version = "0.1", path = "twoliter/src/tool-crates/pipe
 twoliter-tool-pubsys = { version = "0.1", path = "twoliter/src/tool-crates/pubsys" }
 twoliter-tool-pubsys-setup = { version = "0.1", path = "twoliter/src/tool-crates/pubsys-setup" }
 twoliter-tool-reprosys = { version = "0.1", path = "twoliter/src/tool-crates/reprosys" }
-twoliter-tool-tuftool = { version = "0.1", path = "twoliter/src/tool-crates/tuftool" }
 twoliter-tool-ukisys = { version = "0.1", path = "twoliter/src/tool-crates/ukisys" }
 twoliter-tool-unplug = { version = "0.1", path = "twoliter/src/tool-crates/unplug" }
 
@@ -188,7 +186,6 @@ serde_yaml = "0.9"
 sha2 = "0.10"
 # hmac 0.13 needs digest 0.11; pcrsys stays on 0.10 for authenticode.
 sha2_0_11 = { package = "sha2", version = "0.11" }
-shell-words = "1"
 signal-hook = "0.4"
 simplelog = "0.12"
 snafu = "0.8"
@@ -207,7 +204,6 @@ tough = "0.24"
 tough-kms = "0.16"
 tough-ssm = "0.19"
 tracing = "0.1"
-tuftool = { version = "0.17", artifact = [ "bin:tuftool" ] }
 uds = "0.4"
 url = "2"
 uuid = "1"

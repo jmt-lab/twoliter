@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+* `pubsys-setup` (`publish-setup`) builds and signs the root role with the `tough` library instead of
+  running `tuftool`
+
+### Removed
+
+* The `tuftool` binary is no longer installed in the twoliter tools directory; scripts that ran
+  `${TWOLITER_TOOLS_DIR}/tuftool` need their own `tuftool`
+
 [unreleased]: https://github.com/bottlerocket-os/twoliter/compare/v0.27.0...HEAD
 
 ## [0.27.0] - 2026-11-06

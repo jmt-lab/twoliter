@@ -4953,16 +4953,25 @@ dependencies = [
 name = "pubsys-setup"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
  "clap",
  "hex",
+ "jiff 0.2.38",
  "log",
+ "olpc-cjson",
  "pubsys-config",
  "reqwest",
+ "serde",
+ "serde_json",
  "sha2 0.10.9",
- "shell-words",
  "simplelog",
  "snafu 0.8.9",
  "tempfile",
+ "tokio",
+ "tough",
+ "tough-kms",
+ "tough-ssm",
  "url",
 ]
 
@@ -6713,40 +6722,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
-name = "tuftool"
-version = "0.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6ad45e0e6b070d202dbaaa163d0ba2062b14f79a273b0cf5603a1a4481b2aa9"
-dependencies = [
- "aws-config",
- "aws-lc-rs",
- "aws-sdk-kms",
- "aws-sdk-ssm",
- "base64 0.22.1",
- "clap",
- "futures",
- "hex",
- "jiff 0.2.38",
- "log",
- "maplit",
- "olpc-cjson",
- "rayon",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "simplelog",
- "snafu 0.8.9",
- "tempfile",
- "tokio",
- "tough",
- "tough-kms",
- "tough-ssm",
- "url",
- "walkdir",
-]
-
-[[package]]
 name = "twoliter"
 version = "0.27.0"
 dependencies = [
@@ -6788,7 +6763,6 @@ dependencies = [
  "twoliter-tool-pubsys",
  "twoliter-tool-pubsys-setup",
  "twoliter-tool-reprosys",
- "twoliter-tool-tuftool",
  "twoliter-tool-ukisys",
  "twoliter-tool-unplug",
  "uuid",
@@ -6896,14 +6870,6 @@ version = "0.1.0"
 dependencies = [
  "include-env-compressed",
  "reprosys",
-]
-
-[[package]]
-name = "twoliter-tool-tuftool"
-version = "0.1.0"
-dependencies = [
- "include-env-compressed",
- "tuftool",
 ]
 
 [[package]]

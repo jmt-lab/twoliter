@@ -1,0 +1,50 @@
+{
+  "signed": {
+    "_type": "root",
+    "spec_version": "1.0.0",
+    "consistent_snapshot": true,
+    "version": 1,
+    "expires": "2027-12-15T00:00:00Z",
+    "keys": {
+      "f779f3191f942078723587c96d989f8582701038e59905f10fbfcc32f7c5d6a9": {
+        "keytype": "rsa",
+        "keyval": {
+          "public": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAs4VkM3QfkKxvt00c9CzS\nnZh396QhmO5GSpRC3yWPpOgfrARQODFXLBtmIrniTAikH9H+vmMT8IchAcg2A2z1\nRtWU13qDh+yIqloUliBlmWEHdgmKscZHTKO/I/0jyQU81bAOk1On1eeLkyDDyE0K\noxSlFtVR4EIhUh4Z3/wuemsn11S5IUkv9qOtzQYzJd6M2rGJQCEesAHQIXHaRaIQ\n4FWP3nOnP/A6GUTtDPM1gNVHinxsxj2N86bXo4Krj7n2S8OoNPjbRmHx/CAzAkIL\nSydyd3Lfx5zjakiim5q0jFHaCGC+4meuT3h/+lnfxcI2D3Ox1BJexU8vZjtc3Vgq\ntQIDAQAB\n-----END PUBLIC KEY-----"
+        },
+        "scheme": "rsassa-pss-sha256"
+      }
+    },
+    "roles": {
+      "targets": {
+        "keyids": [
+          "f779f3191f942078723587c96d989f8582701038e59905f10fbfcc32f7c5d6a9"
+        ],
+        "threshold": 1
+      },
+      "root": {
+        "keyids": [
+          "f779f3191f942078723587c96d989f8582701038e59905f10fbfcc32f7c5d6a9"
+        ],
+        "threshold": 1
+      },
+      "snapshot": {
+        "keyids": [
+          "f779f3191f942078723587c96d989f8582701038e59905f10fbfcc32f7c5d6a9"
+        ],
+        "threshold": 1
+      },
+      "timestamp": {
+        "keyids": [
+          "f779f3191f942078723587c96d989f8582701038e59905f10fbfcc32f7c5d6a9"
+        ],
+        "threshold": 1
+      }
+    }
+  },
+  "signatures": [
+    {
+      "keyid": "f779f3191f942078723587c96d989f8582701038e59905f10fbfcc32f7c5d6a9",
+      "sig": "a2ce4d52bf4cd1a48a93d4338cdf0b53b388063bd3713ceb6c14c00d1cfa85567e18d8a23870d933f7fccb6fa3402e77e25ad05b8274cd20ff8deb0a344ac2fe08ffb08543806b333de18f9b001ee5932b659d72e728408a52e31228c6e0b16295a7d76ed4a6c863e874181d60b63d740da5318a8345941a67b77801baedebcabb8ae072fe150e7c24430bbd3fc8fdb74dcdc51ea518946fff353e2c54d700acbf722fb7821e87390b064044f29e397b0e4a23876f436f26d88c9c714ceeec5f39ecf9f52a52c55ce0b4f38970ab8e4ee7655dcce01d6779b3b67381d30a9ce6f64b6e223db6be7934145615715a807d6a3fd44bd16118c7ffc55a5e6227a4df"
+    }
+  ]
+}

@@ -40,20 +40,27 @@ directory (or reuses `--legacy-layout` output) and passes paths, so pubsys needs
 
 ## TUF without `tuftool` (D5)
 
-`pubsys-setup` builds `tuftool root ...` command lines with a `tuftool!` macro and shells out. It
-is ported to the `tough` library:
+`pubsys-setup` used to build `tuftool root ...` command lines with a `tuftool!` macro and shell
+out. It now uses the `tough` library (`tools/pubsys-setup/src/lib.rs`):
 
 | tuftool command | tough replacement |
 |---|---|
-| `root init` | `tough::schema::Root` construction |
-| `root expire`, `set-threshold`, `set-version` | field updates on `Root` |
-| `root add-key`, `gen-rsa-key` | `tough::schema::key::Key` + `tough-kms` / `tough-ssm` key sources |
-| `root sign` | `tough::sign::Sign` over the canonical JSON (`olpc-cjson`) |
+| `root init`, `expire 'in 52 weeks'`, `set-threshold <role> 1` | one `tough::schema::Root` literal (`new_root`) |
+| `root add-key` | `tough-kms` / `tough-ssm` / `LocalKeySource` key sources, mapped from Infra.toml's `signing_keys` the way tuftool parsed their URL form |
+| `root gen-rsa-key` | `aws-lc-rs` RSA-2048 key, written as PKCS#8 PEM through `LocalKeySource` |
+| `root sign` | `tough::editor::signed::SignedRole::new` |
 
-- The port happens inside `tools/pubsys-setup`. twoliter benefits too, and its
-  `twoliter-tool-tuftool` bindep is dropped as soon as the port lands.
-- Acceptance: on the same inputs and keys, the root.json produced through tough is
-  byte-identical to the one produced through tuftool. A test pins this with a fixture key.
+- twoliter's `twoliter-tool-tuftool` bindep is gone; the twoliter tools directory no longer has
+  a `tuftool` binary.
+- `pubsys_setup::setup(infra, &SetupArgs)` is async, with no logger or runtime of its own, so
+  pint calls it from inside its runtime; the root role download uses async `reqwest`.
+- `env` signing keys are refused with an error. tuftool never accepted their URL form either.
+- Acceptance: RSA-PSS signatures are randomized, so the root.json can't be byte-identical to
+  tuftool's. The `matches_tuftool_fixture` test, with a fixture key and a root.json generated
+  once with tuftool 0.17 (`tools/pubsys-setup/tests/fixtures`), checks three things: the
+  canonical (`olpc-cjson`) `signed` section is byte-identical, the signature key IDs are equal,
+  and the signature verifies with tough. tuftool `create` and `download` accept a generated root
+  role.
 
 ## Infra.toml
 
