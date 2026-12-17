@@ -219,6 +219,9 @@ pub fn load(root: &Path, options: &LoadOptions) -> Result<Project> {
 
     let layout = Layout::default();
     let mut workspace = Workspace::new(root, &layout.sources);
+    if options.read_only {
+        workspace = workspace.read_only();
+    }
     let mut items = Items::default();
     for (dir, in_packages) in [
         (&layout.packages, true),

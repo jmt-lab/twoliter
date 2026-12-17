@@ -48,6 +48,7 @@ tempfile.workspace = true
 time = { version = "0.3", features = ["std"] }
 tokio = { workspace = true, features = ["full"] }
 toml.workspace = true
+toml_edit.workspace = true
 tracing.workspace = true
 twoliter-project = { version = "0.1", path = "../tools/twoliter-project" }
 ukisys = { version = "0.1", path = "../tools/ukisys" }

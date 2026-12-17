@@ -141,6 +141,8 @@ pub struct Workspace {
     root: PathBuf,
     sources: PathBuf,
     graph: Option<CargoGraph>,
+    /// Whether to keep a copy of the `cargo metadata` output for inspection.
+    keep_metadata: bool,
 }
 
 impl Workspace {
@@ -150,6 +152,15 @@ impl Workspace {
             root: root.to_path_buf(),
             sources: root.join(sources),
             graph: None,
+            keep_metadata: true,
+        }
+    }
+
+    /// This workspace, keeping no copy of the `cargo metadata` output in the project.
+    pub fn read_only(self) -> Self {
+        Self {
+            keep_metadata: false,
+            ..self
         }
     }
 
@@ -215,15 +226,17 @@ impl Workspace {
                 .map_err(Box::new)
                 .context(ManifestSnafu { path: &path })?;
             // A copy for inspection, replaced whole so a concurrent load never reads part of it.
-            let parent = path.parent().expect("under the state directory");
-            std::fs::create_dir_all(parent).context(WriteSnafu { path: parent })?;
-            let mut tmp =
-                tempfile::NamedTempFile::new_in(parent).context(WriteSnafu { path: parent })?;
-            std::io::Write::write_all(&mut tmp, &output.stdout)
-                .context(WriteSnafu { path: tmp.path() })?;
-            tmp.persist(&path)
-                .map_err(|e| e.error)
-                .context(WriteSnafu { path: &path })?;
+            if self.keep_metadata {
+                let parent = path.parent().expect("under the state directory");
+                std::fs::create_dir_all(parent).context(WriteSnafu { path: parent })?;
+                let mut tmp =
+                    tempfile::NamedTempFile::new_in(parent).context(WriteSnafu { path: parent })?;
+                std::io::Write::write_all(&mut tmp, &output.stdout)
+                    .context(WriteSnafu { path: tmp.path() })?;
+                tmp.persist(&path)
+                    .map_err(|e| e.error)
+                    .context(WriteSnafu { path: &path })?;
+            }
             self.graph = Some(graph);
         }
         Ok(self.graph.as_ref().expect("loaded above"))

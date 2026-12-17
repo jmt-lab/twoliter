@@ -84,6 +84,8 @@ pub enum Command {
     Sbkeys(host::Sbkeys),
     /// Remove stale artifacts from edo storage, and optionally twoliter's build outputs.
     Prune(host::Prune),
+    /// Rewrite a legacy project as schema-version 3, in place.
+    Migrate(Migrate),
     /// Run a multicall tool, as if invoked through a `<name> -> pint` symlink.
     #[command(hide = true)]
     Tool(Tool),
@@ -160,6 +162,19 @@ pub struct Fetch {
     /// An edo argument, `KEY=VALUE`. Repeatable.
     #[arg(long = "arg", short = 'a', value_parser = parse_key_val)]
     pub args: Vec<(String, String)>,
+}
+
+#[derive(Parser, Debug)]
+pub struct Migrate {
+    /// Print what would change, and check it, without changing anything.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Migrate only this part; the rest stays legacy, in mixed mode.
+    #[arg(long, value_enum)]
+    pub only: Option<crate::migrate::Only>,
+    /// Leave every `Cargo.toml` as it is; the directories it describes stay in mixed mode.
+    #[arg(long)]
+    pub keep_cargo: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -262,6 +277,7 @@ impl Args {
         LoadOptions {
             overrides: self.overrides.clone(),
             vendors: self.vendors.clone(),
+            read_only: false,
         }
     }
 }
@@ -409,6 +425,21 @@ async fn run_command(args: &Args) -> crate::Result<()> {
         Command::BootConfig(b) => host::boot_config(args, b).await?,
         Command::Sbkeys(s) => host::sbkeys(args, s).await?,
         Command::Prune(p) => host::prune(args, p).await?,
+        Command::Migrate(m) => {
+            let root = args.root()?;
+            let opts = crate::migrate::Options {
+                dry_run: m.dry_run,
+                only: m.only,
+                keep_cargo: m.keep_cargo,
+            };
+            let plan = crate::migrate::migrate(&root, &opts)?;
+            print!("{}", plan.describe());
+            if m.dry_run {
+                println!(
+                    "dry run: the migrated project loads into the same model; nothing changed"
+                );
+            }
+        }
         Command::Tool(_) => unreachable!("handled before the runtime starts"),
     }
     Ok(())

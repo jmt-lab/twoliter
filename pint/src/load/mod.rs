@@ -80,6 +80,9 @@ pub struct LoadOptions {
     pub overrides: Vec<PathBuf>,
     /// `--vendor <name>=<registry>` pairs, applied last.
     pub vendors: Vec<(String, String)>,
+    /// Write nothing into the project: the legacy loader keeps no copy of the `cargo metadata`
+    /// output in its state directory.
+    pub read_only: bool,
 }
 
 /// A loaded project: its model, plus the `edo.toml` overlays to merge over the lowered schema.

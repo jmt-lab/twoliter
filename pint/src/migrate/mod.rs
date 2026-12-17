@@ -1,6 +1,8 @@
-//! Converting a project to schema-version 3 (docs/pint/07, "Migration"). Only the library
-//! writer exists so far; the `pint migrate` command arrives in phase 4.
+//! Converting a project to schema-version 3 (docs/pint/07, "`pint migrate`"): the writer of a
+//! v3 project from a model, and the in-place migration built on it.
 
+pub mod inplace;
 pub mod write;
 
-pub use write::{Error, write_v3};
+pub use inplace::{Error, Only, Op, Options, Plan, migrate};
+pub use write::write_v3;

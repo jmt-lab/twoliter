@@ -45,6 +45,7 @@ fn cli_overrides_apply_after_the_override_file() {
     let options = LoadOptions {
         overrides: Vec::new(),
         vendors: vec![("bottlerocket".into(), "example.com/mirror".into())],
+        read_only: false,
     };
     let project = load(&fixture(), &options).unwrap();
     assert_eq!(

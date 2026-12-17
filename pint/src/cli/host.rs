@@ -733,6 +733,7 @@ pub(super) async fn sbkeys(args: &Args, s: &Sbkeys) -> crate::Result<()> {
 mod test {
     use super::*;
     use edo::storage::{Artifact, Config, Digest, Id, MediaType};
+    use std::collections::BTreeMap;
 
     fn args(root: &Path, storage: &Path, command: &[&str]) -> Args {
         use clap::Parser;
@@ -904,6 +905,58 @@ mod test {
             .split(':')
             .map(|d| Path::new(d).join("rpmspec"))
             .find(|p| p.exists())
+    }
+
+    /// The unique ids of every transform of the project at `root`.
+    async fn unique_ids(root: &Path, storage: &Path) -> BTreeMap<String, String> {
+        let a = args(root, storage, &["prune"]);
+        let lowered = schema(&a, false, &[]).unwrap();
+        let (ctx, _) = create_context(&a, "<ids>", Vec::new(), LockMode::Locked)
+            .await
+            .unwrap();
+        let mut ids = BTreeMap::new();
+        for addr in lowered.schema.transforms().keys() {
+            let transform = ctx.get_transform(addr).unwrap();
+            // Images need a signing profile, which the test projects lack.
+            let id = match transform.get_unique_id(&ctx.get_handle()).await {
+                Ok(id) => id.to_string(),
+                Err(_) => "<unresolved>".to_string(),
+            };
+            ids.insert(addr.to_string(), id);
+        }
+        ids
+    }
+
+    /// `pint migrate` keeps the project's transforms. Their unique ids change, as each item's
+    /// directory is a build input of it and of what depends on it, and `package.toml` (or
+    /// `kit.toml`, `variant.toml`) replaces its `Cargo.toml` there: one rebuild follows.
+    #[tokio::test]
+    async fn migration_keeps_transforms() {
+        for name in ["local-kit", "external-kit"] {
+            let (dir, root) = crate::test_util::project_copy(name);
+            let storage = dir.path().join("storage");
+            let before = unique_ids(&root, &storage).await;
+            crate::migrate::migrate(&root, &Default::default()).unwrap();
+            let after = unique_ids(&root, &storage).await;
+            assert_eq!(
+                before.keys().collect::<Vec<_>>(),
+                after.keys().collect::<Vec<_>>(),
+                "{name}"
+            );
+            for (addr, id) in &before {
+                assert_eq!(
+                    id == "<unresolved>",
+                    after[addr] == "<unresolved>",
+                    "{name}: {addr}"
+                );
+            }
+            let resolved = before.values().filter(|id| *id != "<unresolved>").count();
+            assert!(
+                resolved > before.len() / 2,
+                "{name}: {resolved} of {}",
+                before.len()
+            );
+        }
     }
 
     /// The profile check counts files as `build-sbkeys` does.

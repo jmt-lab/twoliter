@@ -1,5 +1,5 @@
-//! The legacy loader against `tests/projects/*`: golden models, and the round trip through the
-//! schema-version 3 writer.
+//! The legacy loader against `tests/projects/*`: golden models, and the round trip through
+//! `pint migrate`, in place.
 //!
 //! Golden files live in `tests/golden/`; regenerate them with `PINT_BLESS=1 cargo test -p pint`.
 //! Projects are loaded from copies with `tests/fixtures/<project>` added (see its README).
@@ -20,16 +20,30 @@ fn model_matches_golden(name: &str) {
     golden(&format!("{name}.model.json"), &normalized(&model, &root));
 }
 
-/// Legacy load, then the v3 writer, then v3 load: the same model.
+/// Legacy load, then `pint migrate` in place, then v3 load: the same model.
 fn model_round_trips(name: &str) {
     let (_dir, root) = project_copy(name);
     let legacy = load(&root, &LoadOptions::default())
         .unwrap_or_else(|e| panic!("{name}: {e}"))
         .model;
     let out = tempfile::tempdir().unwrap();
-    pint::migrate::write_v3(&legacy, out.path()).unwrap_or_else(|e| panic!("{name}: {e}"));
-    let v3 = load(out.path(), &LoadOptions::default())
-        .unwrap_or_else(|e| panic!("{name}: the written project does not load: {e}"))
+    let validated = legacy.validate(pint::model::ValidateOptions {
+        require_lock: false,
+    });
+    let migrated = if validated.is_ok() {
+        pint::migrate::migrate(&root, &Default::default())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        root.clone()
+    } else {
+        // `pint migrate` refuses a project that does not validate; the writer still round-trips
+        // its model.
+        let err = pint::migrate::migrate(&root, &Default::default()).unwrap_err();
+        assert!(err.to_string().contains("failed to load"), "{name}: {err}");
+        pint::migrate::write_v3(&legacy, out.path()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        out.path().to_path_buf()
+    };
+    let v3 = load(&migrated, &LoadOptions::default())
+        .unwrap_or_else(|e| panic!("{name}: the migrated project does not load: {e}"))
         .model;
     assert_eq!(v3.origin, Origin::V3, "{name}");
     // The writer restamps the lock with the v3 requirements digest; the images carry over.

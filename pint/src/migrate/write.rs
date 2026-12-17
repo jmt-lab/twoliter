@@ -252,7 +252,7 @@ pub fn write_v3(model: &ProjectModel, dir: &Path) -> Result<()> {
 }
 
 /// Writes `lock` to `dir/edo.lock.json` in edo's representation, stamped with `digest`.
-fn write_lock(dir: &Path, lock: &Lock, digest: &str) -> Result<()> {
+pub(super) fn write_lock(dir: &Path, lock: &Lock, digest: &str) -> Result<()> {
     let path = dir.join(EDO_LOCK);
     let serialize = |message: String| Error::Serialize {
         path: path.clone(),
@@ -276,7 +276,7 @@ fn write_lock(dir: &Path, lock: &Lock, digest: &str) -> Result<()> {
 }
 
 /// The edo requirements digest of the schema-version 3 project in `dir`, as a build computes it.
-fn requirements_digest(dir: &Path) -> Result<String> {
+pub(super) fn requirements_digest(dir: &Path) -> Result<String> {
     let digest_err = |message: String| Error::Digest {
         path: dir.to_path_buf(),
         message,
