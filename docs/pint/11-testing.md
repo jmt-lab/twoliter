@@ -19,14 +19,15 @@ this.
 For each reference project:
 
 ```
-legacy load -> M1 -> pint::migrate::write_v3 (into a tempdir) -> v3 load -> M2
+legacy load -> M1 -> pint::migrate::migrate (in place) -> v3 load -> M2
 assert_eq!(M1.normalized(), M2.normalized())
 ```
 
 `normalized()` clears `origin` and `root`, sorts the unordered lists, makes override paths
 relative, and drops the item file (`Cargo.toml` or `package.toml`) from package inputs. This
-proves the v3 schema can express everything a legacy project can. The writer is a library
-function until `pint migrate` arrives in phase 4.
+proves the v3 schema can express everything a legacy project can. A project that does not
+validate (the `guest-images-graph` fixture) is refused by `pint migrate`, so its model is
+round-tripped through the writer, `write_v3`, alone.
 
 ## 3. Differential build tests
 

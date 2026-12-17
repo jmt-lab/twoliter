@@ -86,14 +86,30 @@ and are what closes this phase.
 
 ## Phase 4: host commands and migration
 
-- [ ] `pint publish {repo,ami,ssm,kit,ova,setup-tuf}` via the pubsys libraries
+- [x] `pint publish {repo,ami,ssm,kit,ova,setup-tuf}` via the pubsys libraries
       ([10](10-host-commands.md)).
-- [ ] `pubsys-setup` ported to `tough`, which also drops twoliter's tuftool bindep.
-- [ ] `pint predict-pcrs`, `pint repro`, `pint check {advisories,licenses}`, `pint prune`.
-- [ ] `pint migrate`, with the round-trip check built in.
+- [x] `pubsys-setup` ported to `tough`, which also drops twoliter's tuftool bindep.
+- [x] `pint predict-pcrs`, `pint repro`, `pint check {advisories,licenses}`, `pint prune`.
+- [x] `pint boot-config {create,validate}`, `pint sbkeys generate`, `pint check migrations`, and
+      `pint fetch --vendored`.
+- [x] `pint migrate`, with the round-trip check built in ([07](07-schema-v3.md)).
 
 **Exit:** every `Makefile.toml` task used by the bottlerocket release process has a pint
-equivalent, and a release dry run completes with pint alone.
+equivalent, and a release dry run completes with pint alone. *Status:* every task has an
+equivalent ([10](10-host-commands.md)). These are verified on the host:
+- `pint publish repo build` gives the same `targets.json` targets and hashes as the `repo`
+  task's `pubsys repo`, on the same files;
+- `pint publish kit` gives the same manifests as `publish-kit`, and an index that differs only
+  by crane's `artifactType` (`pint_publish_kit`);
+- `pint check migrations` prints what the task prints;
+- `pint publish setup-tuf` writes a root role tuftool accepts.
+
+Still to do, all of which need docker or AWS: the release dry run (`build all`, then
+`publish setup-tuf`, `repo build`, `ami build`/`validate`, `ssm build`/`validate`, and `kit` with
+a scratch Infra.toml and test account), `pint check licenses`, `pint boot-config` against
+`cargo make boot-config`, `pint predict-pcrs --variant` against `pcrsys disk`, and publishing
+from edo storage rather than `--from-legacy-layout`. `pint check advisories` needs `rpmspec`
+on the host.
 
 ## Phase 5: cutover and consolidation
 

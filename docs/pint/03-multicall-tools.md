@@ -40,8 +40,10 @@ where
 - Async tools (`eif-builder`, `pcrsys`, `reprosys`, `pubsys`) build a multi-threaded tokio
   runtime inside `run`, so `run` must not be called from within a runtime.
 
-Nothing beyond `run` is exposed yet; phase 4 decides the public library APIs. twoliter's
-behavior does not change; it still builds the binaries through bindeps until cutover.
+Beyond `run`, pubsys, pubsys-setup, reprosys, advisory-checker, and pcrsys expose the typed
+entry points the host commands call ([10](10-host-commands.md), "The library surfaces").
+twoliter's behavior does not change; it still builds the binaries through bindeps until
+cutover.
 
 | Crate | Current state | Work |
 |---|---|---|

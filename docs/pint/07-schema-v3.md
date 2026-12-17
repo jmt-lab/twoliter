@@ -122,6 +122,42 @@ pint migrate [--dry-run] [--only packages|kits|variants|project] [--keep-cargo]
    `Cargo.toml` / `build.rs` stubs that only existed to carry buildsys metadata.
 5. Reload as v3 and assert that the models are equal. On mismatch, roll back and print the diff.
 
+`pint::migrate::migrate` (`pint/src/migrate/inplace.rs`) plans these steps as file operations
+and applies them to a staging copy of the project (without `build/`, storage, or VCS metadata).
+The copy follows symlinks, so staged writes never reach a link's target, and every operation's
+path is relative to the project and stays in it. The copy must reload as v3 into the same
+normalized model; only then are the operations applied in place, and they are undone if the
+project then does not load (an undo that fails is reported with the paths it could not
+restore). `--dry-run` stops after the check and prints the plan, with a diff of each edited
+file; it writes nothing, not even the legacy loader's `cargo metadata` copy under `build/pint/`.
+
+- **Stubs:** a `Cargo.toml` is a stub when its directory builds no Rust target: no `src/`, no
+  binaries, examples, tests, or benches, and any `[lib]` or build script points outside the
+  directory (the shared `../packages.rs`, `../build.rs`) or only runs buildsys. With no `build`
+  key, that build script is the directory's `build.rs`, if any, as Cargo runs it. A stub is removed,
+  together with an in-directory buildsys `build.rs`. Any other `Cargo.toml` keeps its formatting
+  and comments (`toml_edit`) and loses only its `build-*` tables and its dependencies on removed
+  stubs. Workspace members that were stubs are dropped, and a `dir/*` glob that matched stubs
+  becomes the directories it matches that keep a `Cargo.toml`: Cargo refuses a matched directory
+  with none, which each removed stub leaves. A workspace left with no members, and
+  no package of its own, is removed with its `Cargo.lock`, as are `packages.rs`, `kit.rs`,
+  `variants.rs`, and the buildsys `build.rs` of each class directory once no manifest there
+  uses them.
+- **`Twoliter.toml`** is regenerated from the model, so its comments are lost. The legacy
+  `Twoliter.override` and `Twoliter.lock` are removed: `Twoliter.override.toml` and
+  `edo.lock.json` replace them. The lock is restamped with the requirements digest of the
+  project as migrated.
+- **`--only`** migrates one class. The rest stays legacy in mixed mode, and so does every
+  migrated item that a legacy `Cargo.toml` depends on, transitively. The legacy reader names a
+  dependency, such as a kit's package, through that dependency's own build metadata.
+- **`--keep-cargo`** touches no `Cargo.toml`. A directory whose `Cargo.toml` has build metadata
+  cannot also have its v3 file, so it stays in mixed mode.
+- A project that does not validate is refused.
+- **Rebuilds:** the models are equal, but each item's directory is a build input, so replacing
+  its `Cargo.toml` with `package.toml` (or `kit.toml`, `variant.toml`) changes the unique ids of
+  its transforms and of their dependents: the first build after a migration rebuilds them. The
+  set of transforms is unchanged (`migration_keeps_transforms`).
+
 ## Version detection
 
 ```rust
